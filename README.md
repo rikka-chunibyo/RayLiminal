@@ -14,7 +14,7 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-Choose a display and select **Present 3D scene**. Add a screen from the workspace toolbar, or open an app on Android. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language.
+Choose a display and select **Present 3D scene**. Add a screen from the workspace toolbar, or open an app on Android. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language. On Linux and Android, turn on **Show preview** to see the same workspace without its toolbar. Drag the preview with a mouse or finger to pan both views while glasses tracking is off.
 
 ## Android external display
 

@@ -5,6 +5,7 @@ signal stopped
 signal input_wanted
 
 const HUD = preload("res://displays/glasses_controls.gd")
+const Workspace = preload("res://spatial/spatial_workspace.gd")
 var controls := HUD.new()
 var source: Camera3D
 var output_camera := Camera3D.new()
@@ -66,10 +67,7 @@ func _process(_delta: float) -> void:
 
 
 func _sync_camera() -> void:
-	output_camera.global_transform = source.global_transform
-	output_camera.keep_aspect = source.keep_aspect
-	output_camera.cull_mask = source.cull_mask
-	output_camera.set_perspective(source.fov, source.near, source.far)
+	Workspace.copy_view(source, output_camera)
 
 
 ## A dialog such as Workspaces is drawn inside this window, above the scene.

@@ -821,3 +821,6 @@ msgstr "该快捷键已在使用中。"
 
 msgid "Reset shortcuts"
 msgstr "重置快捷键"
+
+msgid "Show preview"
+msgstr "显示预览"

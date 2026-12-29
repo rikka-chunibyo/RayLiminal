@@ -52,6 +52,13 @@ func _ready() -> void:
 	add_child(camera)
 
 
+static func copy_view(source: Camera3D, target: Camera3D) -> void:
+	target.global_transform = source.global_transform
+	target.keep_aspect = source.keep_aspect
+	target.cull_mask = source.cull_mask
+	target.set_perspective(source.fov, source.near, source.far)
+
+
 func add_panel() -> void:
 	var panel := MeshInstance3D.new()
 	var quad := QuadMesh.new()

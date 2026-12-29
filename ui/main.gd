@@ -6,12 +6,15 @@ const DisplayPanels = preload("res://displays/display_panels.gd")
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const VrSession = preload("res://xr/vr_session.gd")
 const WorkspaceTheme = preload("res://ui/workspace_theme.gd")
+const WorkspacePreview = preload("res://ui/workspace_preview.gd")
 const APP_ICON = preload("res://assets/rayliminal.png")
 const DemoPanel = preload("res://spatial/demo_panel.gd")
 const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
 const LOCALES := ["", "en", "zh_CN"]
 var settings_path := "user://layout.cfg"
+var workspace_preview: WorkspacePreview
+var preview_height := 620
 var language_path := "user://language.cfg"
 
 var workspace := Workspace.new()
@@ -164,6 +167,9 @@ func _ready() -> void:
 		vr_status.free()
 		vr_button.free()
 
+	if displays is LinuxDisplays or displays is AndroidDisplays:
+		_setup_preview(stack, settings_row)
+
 	save_timer.one_shot = true
 	save_timer.wait_time = 0.3
 	save_timer.timeout.connect(_save_layout)
@@ -179,6 +185,49 @@ func _ready() -> void:
 	_update_status()
 	if testing:
 		_smoke_test.call_deferred()
+
+
+func _setup_preview(stack: VBoxContainer, settings_row: Container) -> void:
+	var toggle := CheckButton.new()
+	toggle.text = "Show preview"
+	toggle.button_pressed = displays.output_preferences.get_value("interface", "preview", false) == true
+	settings_row.add_child(toggle)
+	_set_preview(stack, toggle.button_pressed)
+	toggle.toggled.connect(func(enabled: bool) -> void:
+		displays.output_preferences.set_value("interface", "preview", enabled)
+		displays.output_preferences.save("user://display.cfg")
+		_set_preview(stack, enabled)
+	)
+
+
+func _set_preview(stack: VBoxContainer, enabled: bool) -> void:
+	if enabled and workspace_preview == null:
+		workspace_preview = WorkspacePreview.new()
+		workspace_preview.can_pan = _preview_can_pan
+		workspace_preview.panned.connect(_rotate)
+		stack.add_child(workspace_preview)
+		workspace_preview.setup(scene)
+	if workspace_preview != null:
+		workspace_preview.set_enabled(enabled)
+	_resize_preview_window.call_deferred(stack, enabled)
+
+
+func _preview_can_pan() -> bool:
+	return not _driver_tracking_enabled() and (vr == null or not vr.active)
+
+
+func _resize_preview_window(stack: VBoxContainer, enabled: bool) -> void:
+	var window := get_window()
+	if OS.get_name() != "Linux" or DisplayServer.get_name() == "headless" or window.mode != Window.MODE_WINDOWED:
+		return
+	var contents := ceili(stack.get_combined_minimum_size().y)
+	var size := window.size
+	if enabled:
+		size.y = maxi(preview_height, contents + 180)
+	else:
+		preview_height = maxi(preview_height, size.y)
+		size.y = contents
+	window.size = size
 
 
 func _load_language() -> int:
@@ -502,6 +551,8 @@ func _set_driver_tracking(enabled: bool) -> void:
 	driver_live = false
 	_clear_tracking_notice()
 	if enabled:
+		if workspace_preview != null:
+			workspace_preview.cancel_pan()
 		var error: Error = driver_pose.start()
 		if error != OK:
 			driver_error = driver_pose.localized_message()
