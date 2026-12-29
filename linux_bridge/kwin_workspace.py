@@ -64,7 +64,10 @@ PLACE_WINDOWS = OUTPUT_KINDS + """
 // Plasma opens its launcher on a screen with a panel, and new windows follow the launcher.
 // In the glasses, bring both to the screen that has the mouse, or had it before the toolbar.
 // On the desktop, KWin may still use the screen in the glasses that was active last.
-let last = "";
+let focused = workspace.activeWindow;
+let last = isVirtual(focused?.output) ? focused.output.name : "";
+const focusedScreen = () => workspace.screens.find(output => isVirtual(output) && output.name === target.selected)
+    || workspace.screens.find(({name}) => name === last) || workspace.screens.find(isVirtual);
 const nameFor = window => {
     if (target.side === "desktop") {
         const normal = isNormal(window.output) ? window.output : workspace.screens.find(isNormal);
@@ -73,23 +76,44 @@ const nameFor = window => {
     const output = outputUnder(workspace.cursorPos);
     if (isVirtual(output)) return output.name;
     if (!showsScene(output)) return "";
-    const other = workspace.screens.find(({name}) => name === last) || workspace.screens.find(isVirtual);
-    return other ? other.name : "";
+    return focusedScreen()?.name || "";
 };
 workspace.windowActivated.connect(window => {
     if (window && isVirtual(window.output)) last = window.output.name;
+    if (!window || (!window.appletPopup && !window.dock)) focused = window;
 });
 workspace.windowAdded.connect(window => {
-    if (window.pid === target.pid || window.transient || !(window.normalWindow || window.appletPopup)) return;
-    const name = nameFor(window);
+    if (window.pid === target.pid || window.dock) return;
+    if (!window.appletPopup && (window.transient || !window.normalWindow)) return;
+    const popupTarget = () => {
+        const pointer = outputUnder(workspace.cursorPos);
+        if (target.side === "desktop") {
+            // KDE can reuse the last output. Return a misplaced applet popup to the desktop.
+            return isVirtual(window.output)
+                ? ((isNormal(pointer) ? pointer : workspace.screens.find(isNormal))?.name || "")
+                : "";
+        }
+        if (isVirtual(pointer)) return pointer.name;
+        // Meta stays with KDE. Its launcher should still reach the selected
+        // virtual screen when keyboard focus is on the glasses toolbar.
+        if (showsScene(pointer) && (focused === findScene() || isVirtual(focused?.output))) {
+            return focusedScreen()?.name || "";
+        }
+        return "";
+    };
+    const name = window.appletPopup ? popupTarget() : nameFor(window);
     if (!name) return;
     const move = () => {
         const output = workspace.screens.find(candidate => candidate.name === name);
         if (output && window.output !== output) workspace.sendClientToScreen(window, output);
     };
     move();
-    // Plasma puts the launcher back beside its panel when its size changes.
-    if (window.appletPopup) window.outputChanged.connect(move);
+    // Keep an in-use launcher on its virtual screen as Plasma resizes it.
+    if (window.appletPopup) {
+        window.outputChanged.connect(() => {
+            if (popupTarget() === name) move();
+        });
+    }
 });
 """
 
@@ -272,17 +296,29 @@ class Workspace:
             pass
 
     def outputs(self):
-        return self.run(OUTPUTS)
+        # KScreen can list outputs without loading a transient KWin script. That matters
+        # when the portal creates a pre-approved monitor while other scripts are starting.
+        try:
+            listing = subprocess.run(["kscreen-doctor", "-j"], capture_output=True,
+                                     text=True, timeout=2, check=True)
+            values = json.loads(listing.stdout)["outputs"]
+            return [output["name"] for output in values if output.get("connected", True)]
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError):
+            return self.run(OUTPUTS)
 
-    def new_output(self, previous):
-        deadline = time.monotonic() + 5
+    def new_output(self, previous, owner=""):
+        expected = VIRTUAL_PREFIX + owner if owner else ""
+        deadline = time.monotonic() + 8
         while time.monotonic() < deadline and not self.portal.cancelled and not self.portal.closed:
-            added = [name for name in self.outputs()
-                     if name.startswith(VIRTUAL_PREFIX) and name not in previous]
-            if len(added) == 1:
+            try:
+                added = [name for name in self.outputs()
+                         if name.startswith(VIRTUAL_PREFIX) and name not in previous]
+            except (RuntimeError, self.glib.Error):
+                added = []
+            if expected in added:
+                return expected
+            if len(added) == 1 and (not expected or added[0].startswith(expected + "-")):
                 return added[0]
-            if len(added) > 1:
-                break
             time.sleep(0.15)
         raise RuntimeError("RayLiminal could not identify the new Plasma virtual monitor.")
 
@@ -292,30 +328,3 @@ class Workspace:
             self.run(CLEAR_OUTPUT, {"output": output, "pid": parent})
         except (RuntimeError, self.glib.Error):
             pass  # KWin then moves them itself.
-
-    def confirm(self, notice):
-        return self.ask([{"id": "continue", "label": "Continue", "translate": True}], notice) == "continue"
-
-    def ask(self, entries, heading):
-        """Show a list in the glasses toolbar. Return the chosen id, or None without an answer."""
-        token = uuid.uuid4().hex
-        choices = self.directory / "window-choices.json"
-        choice = self.directory / "window-choice.json"
-        pending = choices.with_suffix(".tmp")
-        pending.write_text(json.dumps({"token": token, "heading": heading, "entries": entries}))
-        pending.replace(choices)
-        deadline = time.monotonic() + 120
-        try:
-            context = self.glib.MainContext.default()
-            while time.monotonic() < deadline and not self.portal.cancelled and not self.portal.closed:
-                while context.pending():
-                    context.iteration(False)
-                if choice.exists():
-                    answer = json.loads(choice.read_text())
-                    choice.unlink()
-                    if answer["token"] == token:
-                        return answer["id"]
-                time.sleep(0.05)
-            return None
-        finally:
-            choices.unlink(missing_ok=True)

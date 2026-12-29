@@ -797,3 +797,27 @@ msgstr "点击暂时无法传到此屏幕。请在主窗口中打开「显示器
 
 msgid "Clicks cannot reach this screen: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
 msgstr "点击无法传到此屏幕：KDE 特效 RayLiminal Spatial Pointer 未启用。请在「系统设置 → 桌面特效」中启用。如果列表中没有，说明此版本不包含该特效。"
+
+msgid "Pin"
+msgstr "固定"
+
+msgid "Unpin"
+msgstr "取消固定"
+
+msgid "Shortcuts"
+msgstr "快捷键"
+
+msgid "Workspace shortcuts"
+msgstr "工作区快捷键"
+
+msgid "Toggle layout mode"
+msgstr "切换布局模式"
+
+msgid "Press a shortcut"
+msgstr "按下快捷键"
+
+msgid "That shortcut is already in use."
+msgstr "该快捷键已在使用中。"
+
+msgid "Reset shortcuts"
+msgstr "重置快捷键"

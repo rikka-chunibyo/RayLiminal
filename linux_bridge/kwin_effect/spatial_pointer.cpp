@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <chrono>
 
 namespace KWin {
 namespace {
@@ -53,6 +54,17 @@ public:
         input()->installInputEventFilter(this);
         connect(&m_update, &QTimer::timeout, this, &SpatialPointer::updateLayout);
         m_update.start(16);
+        connect(workspace(), &Workspace::windowActivated, this, [this](Window *window) {
+            if (!m_scene || !window || !window->output()) {
+                return;
+            }
+            const auto output = window->output()->name();
+            if (std::any_of(m_panels.cbegin(), m_panels.cend(), [&output](const Panel &panel) {
+                    return panel.output == output;
+                })) {
+                recordInteraction(output);
+            }
+        });
         connect(effects, &EffectsHandler::tabBoxAdded, this, &SpatialPointer::showSwitcherOnScene);
         connect(effects, &EffectsHandler::tabBoxClosed, this, &SpatialPointer::restoreSwitcherOutput);
     }
@@ -128,6 +140,7 @@ public:
         if (m_engaged && !m_switcherOutput) {
             if (!m_pressed && event->state == PointerButtonState::Pressed) {
                 m_dragOutput = m_currentOutput;
+                recordInteraction(m_dragOutput);
             }
             m_pressed = event->buttons != Qt::NoButton;
             if (!m_pressed) {
@@ -137,7 +150,24 @@ public:
         return false;
     }
 
+    bool pointerAxis(PointerAxisEvent *) override
+    {
+        if (m_engaged && !m_switcherOutput) {
+            recordInteraction(m_currentOutput);
+        }
+        return false;
+    }
+
 private:
+    void recordInteraction(const QString &output)
+    {
+        if (!output.isEmpty()) {
+            m_interactedOutput = output;
+            m_interactionStamp = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now().time_since_epoch()).count();
+        }
+    }
+
     QString statusPath() const { return m_directory + QStringLiteral("/rayliminal-spatial-pointer.json"); }
 
     void showSwitcherOnScene()
@@ -211,6 +241,10 @@ private:
             QFile::remove(statusPath());
             return;
         }
+        if (m_scene != scene) {
+            m_interactedOutput.clear();
+            m_interactionStamp = 0;
+        }
         m_scene = scene;
         m_sceneOrigin = scene->frameGeometry().topLeft();
         m_toolbarStart = layout.value("toolbar_start").toDouble(0.9);
@@ -236,6 +270,7 @@ private:
         if (status.open(QIODevice::WriteOnly)) {
             status.write(QJsonDocument(QJsonObject{
                 {"pid", pid}, {"routed", !m_currentOutput.isEmpty()},
+                {"interacted_output", m_interactedOutput}, {"interaction_stamp", m_interactionStamp},
                 {"x", m_position.x() / size.width()}, {"y", m_position.y() / size.height()},
             }).toJson(QJsonDocument::Compact));
             status.commit();
@@ -252,6 +287,8 @@ private:
     QPointF m_sceneOrigin;
     QString m_currentOutput;
     QString m_dragOutput;
+    QString m_interactedOutput;
+    qint64 m_interactionStamp = 0;
     double m_toolbarStart = 0.9;
     bool m_engaged = false;
     bool m_pressed = false;

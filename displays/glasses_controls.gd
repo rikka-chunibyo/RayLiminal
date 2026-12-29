@@ -3,7 +3,7 @@ extends Control
 
 signal menu_closed
 
-const BUTTONS := ["App", "Layout", "Open app", "Close window", "Recenter", "Next window", "Window tools"]
+const BUTTONS := ["App", "Layout", "Open app", "Close window", "Recenter", "Window tools"]
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const KEY_ROWS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
 const MINT := Color("#36ecc7")
@@ -34,6 +34,7 @@ var vr_controls := false
 var keyboard_visible := false
 var keyboard_keys: Array[Dictionary] = []
 var app_rows: Array[Rect2] = []
+var pin_buttons: Array[Rect2] = []
 var dragging := 0
 var start_hit := Vector3(0, 0, -1)
 var last_hit := Vector3(0, 0, -1)
@@ -171,10 +172,15 @@ func handle_event(event: InputEvent) -> bool:
 			click(event.button_index, event.pressed)
 		return true
 	if event is InputEventKey and event.pressed:
-		if not event.echo and event.keycode == KEY_F2:
+		var binding: int = event.get_keycode_with_modifiers()
+		if not event.echo and binding == adapter.shortcuts["layout"]:
 			toggle_mode()
-		elif not event.echo and event.keycode == KEY_F3:
+		elif not event.echo and binding == adapter.shortcuts["recenter"]:
 			fire_action(4)
+		elif not event.echo and binding == adapter.shortcuts["maximize"]:
+			adapter.workspace_action.emit("maximize", adapter.panel_ids.find(adapter.panel_index.call()))
+		elif not event.echo and binding == adapter.shortcuts["open"]:
+			fire_action(2)
 		elif show_apps:
 			# Nothing typed into a menu may reach the app behind it.
 			_menu_key(event)
@@ -221,6 +227,12 @@ func click(button: int, pressed: bool) -> void:
 				return
 	if show_apps:
 		if button == MOUSE_BUTTON_LEFT:
+			if is_launching():
+				for i in range(pin_buttons.size()):
+					if pin_buttons[i].has_point(cursor):
+						adapter.toggle_pinned_app(entries[first_app + i]["id"])
+						set_search(search)
+						return
 			for i in range(app_rows.size()):
 				if app_rows[i].has_point(cursor):
 					activate(first_app + i)
@@ -234,12 +246,15 @@ func click(button: int, pressed: bool) -> void:
 				adapter.workspace_action.emit("delete", index)
 				return
 			if _over(chrome, "follow"):
+				adapter.workspace_action.emit("select", index)
 				adapter.workspace_action.emit("follow", index)
 				return
 			if _over(chrome, "turn"):
+				adapter.workspace_action.emit("select", index)
 				adapter.workspace_action.emit("turn", index)
 				return
 			if _over(chrome, "maximize"):
+				adapter.workspace_action.emit("select", index)
 				adapter.workspace_action.emit("maximize", index)
 				return
 			var resize := _over(chrome, "resize")
@@ -293,14 +308,14 @@ func close_menu() -> void:
 
 func set_search(text: String) -> void:
 	search = text.left(40)
-	entries = find_apps(apps, search, adapter.recent_apps())
+	entries = find_apps(apps, search, adapter.recent_apps(), adapter.pinned_apps())
 	first_app = 0
 	highlighted = 0
 	queue_redraw()
 
 
 ## Best matches first: the name starts with the text, then a word in it, then any part of it.
-static func find_apps(all: Array, text: String, recent: Array) -> Array:
+static func find_apps(all: Array, text: String, recent: Array, pinned: Array = []) -> Array:
 	var query := text.strip_edges().to_lower()
 	var found: Array = []
 	for i in range(all.size()):
@@ -318,9 +333,10 @@ static func find_apps(all: Array, text: String, recent: Array) -> Array:
 		else:
 			continue
 		var used := recent.find(id)
-		found.append([rank, used if used >= 0 else recent.size(), i])
+		var pin := pinned.find(id)
+		found.append([pin if pin >= 0 else pinned.size(), rank, used if used >= 0 else recent.size(), i])
 	found.sort()
-	return found.map(func(match: Array) -> Dictionary: return all[match[2]])
+	return found.map(func(match: Array) -> Dictionary: return all[match[3]])
 
 
 ## Open the marked entry. Without a selection that is the first one.
@@ -416,7 +432,8 @@ func scroll(steps: int, depth := false) -> void:
 			adapter.workspace_action.emit("edit", index)
 		return
 	var hit := _device_hit(_hit())
-	if hit.z >= 0:
+	if hit.z >= 0 and adapter.is_live_panel(int(hit.z)):
+		adapter.workspace_action.emit("select", adapter.panel_ids.find(int(hit.z)))
 		adapter.scroll_output(hit, steps)
 
 
@@ -449,15 +466,12 @@ func fire_action(index: int) -> void:
 			elif opening:
 				_open_launcher()
 		3:
-			cancel_drag()
-			adapter.workspace_action.emit("delete", selected)
+			if selected >= 0:
+				cancel_drag()
+				adapter.workspace_action.emit("delete", selected)
 		4:
 			adapter.workspace_action.emit("recenter", -1)
 		5:
-			cancel_drag()
-			if not adapter.panel_ids.is_empty():
-				adapter.workspace_action.emit("select", (selected + 1) % adapter.panel_ids.size())
-		6:
 			cancel_drag()
 			var opening := not showing_tools
 			close_menu()
@@ -551,6 +565,7 @@ func _key_size() -> float:
 func _draw() -> void:
 	buttons.clear()
 	app_rows.clear()
+	pin_buttons.clear()
 	title_bars.clear()
 	keyboard_keys.clear()
 	if size.x < 1 or size.y < 1:
@@ -566,12 +581,13 @@ func _draw() -> void:
 	for i in range(BUTTONS.size()):
 		var rect := Rect2(left + i * (cell + gap), size.y - 49, cell, 37)
 		buttons.append(rect)
-		var chosen := i == (1 if arranging else 0) or (show_apps and i == (6 if showing_tools else 2))
-		var hover := rect.has_point(cursor) and started
+		var chosen := i == (1 if arranging else 0) or (show_apps and i == (5 if showing_tools else 2))
+		var enabled: bool = i != 3 or adapter.panel_index.call() in adapter.panel_ids
+		var hover := enabled and rect.has_point(cursor) and started
 		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
 		var label: String = tr(_close_label() if i == 3 else "Add screen" if i == 2 and adapter.adds_screens() else BUTTONS[i])
 		draw_string(font, rect.position + Vector2(0, 24), label, HORIZONTAL_ALIGNMENT_CENTER,
-			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else TEXT)
+			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else (TEXT if enabled else QUIET))
 	if is_launching():
 		_draw_launcher(font)
 	elif show_apps:
@@ -629,6 +645,8 @@ func _draw_launcher(font: Font) -> void:
 		draw_rect(Rect2(left, top, width, APP_ROW), INK)
 		draw_string(font, Vector2(left + 16, top + 31), tr("No launchable apps found") if apps.is_empty() else tr("No app matches"),
 			HORIZONTAL_ALIGNMENT_LEFT, width - 32, 20, QUIET)
+	var can_pin: bool = adapter.can_pin_apps()
+	var pinned: Array = adapter.pinned_apps() if can_pin else []
 	for i in range(count):
 		var row := Rect2(left, top + i * APP_ROW, width, APP_ROW)
 		app_rows.append(row)
@@ -642,8 +660,15 @@ func _draw_launcher(font: Font) -> void:
 			draw_rect(tile, INK.lightened(0.15))
 			draw_string(font, tile.position + Vector2(0, 23), str(entry["label"]).left(1).to_upper(),
 				HORIZONTAL_ALIGNMENT_CENTER, 32, 18, MINT)
+		if can_pin:
+			var pin := Rect2(row.end.x - 64, row.position.y, 64, row.size.y)
+			pin_buttons.append(pin)
+			var is_pinned: bool = entry["id"] in pinned
+			draw_rect(pin, INK.lightened(0.25) if pin.has_point(cursor) else INK)
+			draw_string(font, pin.position + Vector2(0, 30), tr("Unpin" if is_pinned else "Pin"),
+				HORIZONTAL_ALIGNMENT_CENTER, pin.size.x, 16, MINT if is_pinned else TEXT)
 		draw_string(font, row.position + Vector2(60, 31), entry["label"],
-			HORIZONTAL_ALIGNMENT_LEFT, width - 76, 20, TEXT)
+			HORIZONTAL_ALIGNMENT_LEFT, width - 76 - (64 if can_pin else 0), 20, TEXT)
 
 
 func _app_icon(path: String) -> Texture2D:

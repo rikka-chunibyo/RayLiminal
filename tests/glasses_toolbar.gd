@@ -80,7 +80,7 @@ func run() -> void:
 	toolbar.fire_action(2)
 	var chooses := toolbar.show_apps and opened.size() == 3
 	toolbar._open_app({"id": "kate.desktop", "label": "Kate"})
-	toolbar.fire_action(6)
+	toolbar.fire_action(5)
 	var offered := toolbar.entries.slice(0, 2).map(func(entry: Dictionary) -> String: return entry["id"]) == ["open_app", "switch_app"]
 	toolbar.activate(1)
 	var on_screen := opened.size() == 3 and displays.on_screen == [[4, "kate.desktop"], 4]

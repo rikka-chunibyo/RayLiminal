@@ -225,8 +225,8 @@ func check_app() -> void:
 	check("its new place is in view and saved", seen(space, 1).length() < 12.0 and not main.save_timer.is_stopped()
 		and main.workspace.layouts[1][0] > 0.0)
 	main.selected = 0
-	toolbar.fire_action(6)
-	check("offered in window tools", toolbar.entries[0]["id"] == "follow")
+	toolbar.fire_action(5)
+	check("offered in window tools", toolbar.entries.any(func(entry: Dictionary) -> bool: return entry["id"] == "follow"))
 	main._workspace_action("follow", 0)
 	check("switched on", space.followed() == 0)
 	main._reset_layout()

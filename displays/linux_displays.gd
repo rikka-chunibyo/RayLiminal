@@ -19,6 +19,7 @@ const INPUT_AWAY := "Keyboard and mouse are on the desktop. Press %s or click he
 const FRAME_HEADER := 20
 var switch_key := ""
 var switch_serial := 0
+var published_input_side: Dictionary = {}
 var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
 var presented_screen_count := 0
@@ -50,6 +51,7 @@ var desktop_windows: Array = []
 var desktop_monitors: Array = []
 var failed_launches: Array = []
 var spatial_input_tick := 0
+var last_interaction_stamp := 0
 var native_pointer_active := false
 var app_query: Thread
 var installed_apps: Array = []
@@ -102,6 +104,8 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	contents.add_child(output)
 	add_button(output, "Present 3D scene", _present)
 	add_button(output, "Stop output", spatial_output.stop)
+	if managed_desktop:
+		add_button(contents, "Screen permissions", manage_screen_consent)
 	spatial_output.stopped.connect(func() -> void: remember_output("linux", null))
 	spatial_output.input_wanted.connect(func() -> void: _switch_input(false))
 	spatial_output.title = "RayLiminal Spatial Output"
@@ -451,6 +455,31 @@ func share_entries() -> Array:
 	]
 
 
+func manage_screen_consent() -> void:
+	var enabled: bool = output_preferences.get_value("linux", "preauthorize", false) == true
+	var dialog := ConfirmationDialog.new()
+	dialog.title = tr("Screen permissions")
+	dialog.ok_button_text = tr("Revoke access") if enabled else tr("Allow")
+	dialog.dialog_text = tr("Revoke RayLiminal's saved approval for prompt-free screens? KDE may ask again the next time you add a screen.") if enabled else tr("Allow RayLiminal to add virtual screens without further KDE prompts? KDE grants its screen helpers permission to capture the desktop and send keyboard and mouse input. You can revoke access here.")
+	dialog.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialog.get_label().custom_minimum_size.x = 430
+	dialog.confirmed.connect(func() -> void:
+		if enabled:
+			var result: Variant = _query_helper(FileAccess.get_file_as_string(WINDOW_HELPER), "--revoke-preauthorization")
+			if not result is Array or not result.is_empty():
+				status.text = tr("KDE could not revoke RayLiminal's screen permissions.")
+				dialog.queue_free()
+				return
+		output_preferences.set_value("linux", "preauthorize", not enabled)
+		output_preferences.save("user://display.cfg")
+		status.text = tr("Prompt-free screens are disabled.") if enabled else tr("Prompt-free screens are enabled.")
+		dialog.queue_free()
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
+
+
 ## Workspaces from older versions have an app in each window.
 func saved_app(app: String) -> String:
 	return app if app in [DESKTOP_WINDOW, DESKTOP_MONITOR] else SCREEN
@@ -459,13 +488,20 @@ func saved_app(app: String) -> String:
 func close_label(id: int) -> String:
 	if id in desktop_windows:
 		return "Stop sharing"
-	return "Remove screen" if id in active else "Close window"
+	return "Remove screen"
 
 
 func launch_app_panel(id: int, app: String) -> void:
 	if id < 0:
 		return
-	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y], "fps": capture_rate, "managed": managed_desktop}
+	var parent_window := ""
+	if spatial_output.visible and DisplayServer.get_name() == "X11":
+		var xid := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, spatial_output.get_window_id())
+		if xid > 0:
+			parent_window = "x11:%x" % xid
+	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y],
+		"fps": capture_rate, "managed": managed_desktop, "parent_window": parent_window,
+		"preauthorize": output_preferences.get_value("linux", "preauthorize", false) == true}
 	if app == SCREEN and managed_desktop and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
 		status.text = "Install Linux support from the Displays settings first."
 	elif managed_desktop or app != SCREEN or pid > 0 or _check_dependencies():
@@ -583,17 +619,35 @@ func _switch_input(to_desktop: bool) -> void:
 	else:
 		controls.show_notice("Keyboard and mouse are in the glasses.")
 	switch_serial += 1
+	_publish_input_side()
+
+
+func _publish_input_side() -> void:
+	if not managed_desktop or instance_dir.is_empty() or not spatial_output.visible:
+		return
+	var side := "desktop" if spatial_output.is_input_away else "glasses"
+	var id: int = panel_index.call()
+	var output := ""
+	if side == "glasses" and id in desktop_monitors:
+		var monitor := instance_dir.path_join("panel-%d/monitor-name" % id)
+		if FileAccess.file_exists(monitor):
+			output = FileAccess.get_file_as_string(monitor)
+	var state := {"serial": switch_serial, "side": side, "output": output}
+	if state == published_input_side:
+		return
 	var path := instance_dir.path_join("input-side.json")
 	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if file:
-		file.store_string(JSON.stringify({"serial": switch_serial, "side": "desktop" if to_desktop else "glasses"}))
+		file.store_string(JSON.stringify(state))
 		file.close()
-		DirAccess.rename_absolute(path + ".tmp", path)
+		if DirAccess.rename_absolute(path + ".tmp", path) == OK:
+			published_input_side = state
 
 
 func _process(_delta: float) -> void:
 	_poll_switch()
 	_update_spatial_pointer()
+	_publish_input_side()
 	var state: Variant
 	var state_path := instance_dir.path_join("status.json")
 	if FileAccess.file_exists(state_path):
@@ -660,6 +714,7 @@ func _clear_backend() -> void:
 		restore_texture(index)
 	active.clear()
 	frame_ids.clear()
+	published_input_side.clear()
 	source_sizes.clear()
 	panel_sizes.clear()
 	desktop_windows.clear()
@@ -712,6 +767,20 @@ static func title_targets(bars: Array[Dictionary], view: Vector2) -> Array[Dicti
 	return targets
 
 
+func _select_interacted_output(pointer: Dictionary) -> void:
+	var stamp := int(pointer.get("interaction_stamp", 0))
+	var output := str(pointer.get("interacted_output", ""))
+	if stamp <= last_interaction_stamp or output.is_empty():
+		return
+	last_interaction_stamp = stamp
+	for id: int in desktop_monitors:
+		var index := panel_ids.find(id)
+		var path := instance_dir.path_join("panel-%d/monitor-name" % id)
+		if index >= 0 and FileAccess.file_exists(path) and FileAccess.get_file_as_string(path) == output:
+			workspace_action.emit("select", index)
+			return
+
+
 func _update_spatial_pointer() -> void:
 	var runtime := OS.get_environment("XDG_RUNTIME_DIR")
 	if runtime.is_empty() or not managed_desktop or not spatial_output.visible:
@@ -729,6 +798,8 @@ func _update_spatial_pointer() -> void:
 	var fresh := FileAccess.file_exists(status_path) and Time.get_unix_time_from_system() - FileAccess.get_modified_time(status_path) < 2.0
 	var pointer: Variant = JSON.parse_string(FileAccess.get_file_as_string(status_path)) if fresh else null
 	native_pointer_active = pointer is Dictionary and int(pointer.get("pid", 0)) == OS.get_process_id()
+	if native_pointer_active:
+		_select_interacted_output(pointer)
 	var routed: bool = native_pointer_active and pointer.get("routed", false)
 	spatial_output.controls.draw_cursor = routed
 	if routed:

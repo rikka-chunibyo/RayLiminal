@@ -45,6 +45,12 @@ func _initialize() -> void:
 
 
 func run() -> void:
+	var ranked := Toolbar.find_apps(
+		[{"id": "one", "label": "One"}, {"id": "two", "label": "Two"}], "", ["one"], ["two"])
+	if ranked.front()["id"] != "two":
+		push_error("Pinned apps must appear ahead of recent apps")
+		quit(1)
+		return
 	var displays := FakeDisplays.new()
 	displays.workspace = Workspace.new()
 	displays.panel_index = func() -> int: return -1
@@ -98,7 +104,7 @@ func run() -> void:
 	checks["list above the keyboard"] = toolbar.app_rows.all(func(row: Rect2) -> bool:
 		return toolbar.keyboard_keys.all(func(key: Dictionary) -> bool: return not row.intersects(key["rect"])))
 	press(KEY_ESCAPE)
-	toolbar.fire_action(6)
+	toolbar.fire_action(5)
 	toolbar.activate(toolbar.entries.size() - 1)
 	checks["sharing is in window tools"] = opened[-1] == "share" and not toolbar.show_apps and not toolbar.keyboard_visible
 	checks["nothing leaked"] = displays.leaked == 1

@@ -552,7 +552,7 @@ def kwin_version():
         return ""
 
 
-def as_own_app(command, number):
+def as_own_app(command, number, preauthorize=False):
     """Run an extra screen under its own app name, so that KDE gives its monitor a name of its own.
 
     The portal takes the name from the systemd unit, but only if there is a desktop file for it. The name
@@ -560,7 +560,7 @@ def as_own_app(command, number):
     """
     if not shutil.which("systemd-run"):
         return command
-    app = f"RayLiminal{number}"
+    app = f"RayLiminalScreen{number}" if preauthorize else f"RayLiminal{number}"
     entry = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "applications" / f"{app}.desktop"
     text = f"[Desktop Entry]\nType=Application\nName=RayLiminal (screen {number})\nExec=true\nNoDisplay=true\n"
     if not entry.exists() or entry.read_text() != text:
@@ -571,17 +571,20 @@ def as_own_app(command, number):
 
 
 def free_number(slots):
-    """The lowest number that no open screen has. The first screen keeps RayLiminal's own name."""
+    """The lowest available virtual screen number."""
     used = {slot.number for slot in slots if isinstance(slot, DesktopCapture) and slot.managed}
     return next(number for number in range(1, len(used) + 2) if number not in used)
 
 
 class DesktopCapture:
-    def __init__(self, directory, size=DEFAULT_SIZE, fps=60, monitor=False, managed=False, frame_path=None, number=1):
+    def __init__(self, directory, size=DEFAULT_SIZE, fps=60, monitor=False, managed=False, frame_path=None, number=1, parent_window="", preauthorize=False):
         self.directory = directory
         self.frame_path = frame_path or directory / "frame.rgba"
         self.managed = managed
         self.number = number
+        self.preauthorize = preauthorize
+        self.capture_size, self.capture_fps = size, fps
+        self.parent_window = parent_window
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         helper = Path(__file__).with_name("desktop_window.py")
         # Its error output is shown to the user, so keep warnings for developers out of it.
@@ -593,8 +596,14 @@ class DesktopCapture:
             # Next to the instance directories, so the permission outlives this run.
             permission = directory.parent.parent / "kde-permission.json"
             command.extend(("--interactive", "--permission", str(permission), "--parent", str(os.getppid())))
-        if number > 1:
-            command = as_own_app([*command, "--extra"], number)
+        if parent_window:
+            command.extend(("--parent-window", parent_window))
+        if self.managed:
+            if number > 1:
+                command.append("--extra")
+            if preauthorize:
+                command.append("--preauthorize")
+            command = as_own_app(command, number, preauthorize)
         with (directory / "capture.log").open("wb") as log:
             self.process = subprocess.Popen(
                 command,
@@ -688,6 +697,9 @@ def main(instance, parent):
                     if not isinstance(index, int) or index < 0:
                         continue
                     if action == "launch":
+                        parent_window = request.get("parent_window", "")
+                        if not re.fullmatch(r"(?:x11:[0-9a-fA-F]+)?", parent_window):
+                            raise ValueError("Invalid desktop portal parent window.")
                         size = tuple(request.get("size", DEFAULT_SIZE))
                         fps = request.get("fps", 60)
                         if size not in CAPTURE_SIZES or fps not in CAPTURE_RATES:
@@ -704,7 +716,7 @@ def main(instance, parent):
                         if request["app_id"] in (DESKTOP_WINDOW_ID, DESKTOP_MONITOR_ID):
                             monitor = request["app_id"] == DESKTOP_MONITOR_ID
                             slots[index] = DesktopCapture(directory, size=size, fps=fps, monitor=monitor,
-                                                         frame_path=frame_path)
+                                                         frame_path=frame_path, parent_window=parent_window)
                             last_status = display_status("Choose a source in the system sharing dialog.")
                             continue
                         if request["app_id"] != SCREEN_ID:
@@ -720,7 +732,8 @@ def main(instance, parent):
                                     shared_names = shares_screen_names(kwin_version())
                                 number = number if shared_names else 1
                             slots[index] = DesktopCapture(directory, size, fps, managed=True, frame_path=frame_path,
-                                                         number=number)
+                                                         number=number, parent_window=parent_window,
+                                                         preauthorize=request.get("preauthorize") is True)
                             last_status = display_status("Adding a screen.")
                             continue
                         if not shutil.which("Xvfb"):
@@ -797,10 +810,23 @@ def main(instance, parent):
                 except (OSError, RuntimeError) as error:
                     failure = display_status(str(error))
                 if failure is not None:
-                    failed.add(index)
                     panel.close()
                     del slots[index]
                     panel.frame_path.unlink(missing_ok=True)
+                    if isinstance(panel, DesktopCapture) and panel.preauthorize and not panel.ready:
+                        try:
+                            (panel.directory / "capture.log").replace(panel.directory / "preauthorization.log")
+                            for name in ("monitor-name", "managed-ready", "app-status.json"):
+                                (panel.directory / name).unlink(missing_ok=True)
+                            slots[index] = DesktopCapture(
+                                panel.directory, panel.capture_size, panel.capture_fps,
+                                managed=True, frame_path=panel.frame_path, number=panel.number,
+                                parent_window=panel.parent_window)
+                            last_status = display_status("KDE did not start the pre-authorized screen. Retrying with its normal permission flow.")
+                            continue
+                        except OSError as error:
+                            failure = display_status(str(error))
+                    failed.add(index)
                     last_status = failure
             state = json.dumps({**last_status, "panels": sorted(slots), "frames": str(frames),
                                 "desktop_windows": sorted(i for i, panel in slots.items()

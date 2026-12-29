@@ -79,7 +79,7 @@ func check_app() -> void:
 	main._show_platform_frame(main.panel_ids[0], ImageTexture.create_from_image(Image.create_empty(9, 16, false, Image.FORMAT_RGBA8)))
 	main._restore_zoom()
 	check("turns with its picture", space.is_portrait(0))
-	toolbar.fire_action(6)
+	toolbar.fire_action(5)
 	check("offered in window tools", {"id": "turn", "label": "Turn to landscape"} in toolbar.entries)
 	main._save_layout()
 	saved.load(path)

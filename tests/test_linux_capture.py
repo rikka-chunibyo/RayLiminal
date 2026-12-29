@@ -101,7 +101,7 @@ class FakePortal(desktop_window.ScreenCast):
         self.remember = True
         self.dialogs = 0
         self.notices = []
-        self.confirm = lambda notice: self.notices.append(notice) or True
+        self.report = self.notices.append
 
     def call(self, _interface, method, parameters, signature=None, path=None):
         value = {"AvailableSourceTypes": 7} if method == "GetAll" else self.version
@@ -114,6 +114,7 @@ class FakePortal(desktop_window.ScreenCast):
             self.devices_options = options
         if method != "Start":
             return {}
+        self.parent_from_start = _arguments[1]
         self.slow_message = slow_message
         if self.devices_options.get("restore_token") != self.valid_token:
             self.dialogs += 1
@@ -131,6 +132,32 @@ class PermissionTests(unittest.TestCase):
 
     def saved(self):
         return desktop_window.SavedPermission(self.path)
+
+    def test_preauthorize_only_rayliminal_screen_helpers(self):
+        with patch.object(desktop_window, "permission_store") as store:
+            desktop_window.authorize_screen(None, None, "RayLiminalScreen3")
+            self.assertEqual(store.call_args.args[-1], ("kde-authorized", True, "remote-desktop",
+                                                        "RayLiminalScreen3", ["yes"]))
+            for owner in ("", "RayLiminal", "firefox"):
+                with self.assertRaises(RuntimeError):
+                    desktop_window.authorize_screen(None, None, owner)
+            store.assert_called_once()
+
+    def test_revoke_leaves_other_kde_grants_untouched(self):
+        result = types.SimpleNamespace(unpack=lambda: ({
+            "RayLiminalScreen1": ["yes"], "firefox": ["yes"], "RayLiminal2": ["yes"]
+        }, 0))
+        with patch.object(desktop_window, "permission_store", return_value=result) as store:
+            desktop_window.revoke_screen_permissions(None, None)
+            self.assertEqual(store.call_count, 2)
+            self.assertEqual(store.call_args.args[-1], ("kde-authorized", "remote-desktop",
+                                                        "RayLiminalScreen1"))
+
+    def test_portal_dialog_parent_for_virtual_screen(self):
+        portal = FakePortal(self.saved())
+        portal.parent_window = "x11:1234"
+        portal.open()
+        self.assertEqual(portal.parent_from_start, "x11:1234")
 
     def test_asks_once_and_survives_a_restart(self):
         first = FakePortal(self.saved())
@@ -156,12 +183,22 @@ class PermissionTests(unittest.TestCase):
         portal.open()
         self.assertEqual(self.saved().token(), "")
 
-    def test_declining_the_notice_opens_nothing(self):
-        portal = FakePortal(self.saved())
-        portal.confirm = lambda _notice: False
-        with self.assertRaises(RuntimeError):
-            portal.open()
-        self.assertEqual(portal.dialogs, 0)
+    def test_preauthorized_capture_does_not_restore_a_single_use_token(self):
+        permission = self.saved()
+        permission.save("valid")
+        portal = FakePortal(permission)
+        portal.preauthorized = True
+        portal.open()
+        self.assertEqual(portal.devices_options, {"types": 3})
+        self.assertEqual(portal.notices, [])
+
+    def test_virtual_output_selects_its_own_name(self):
+        workspace = kwin_workspace.Workspace.__new__(kwin_workspace.Workspace)
+        workspace.portal = types.SimpleNamespace(cancelled=False, closed=False)
+        workspace.glib = types.SimpleNamespace(Error=RuntimeError)
+        prefix = kwin_workspace.VIRTUAL_PREFIX
+        workspace.outputs = lambda: ["DP-1", prefix + "RayLiminalScreen2", prefix + "RayLiminalScreen1"]
+        self.assertEqual(workspace.new_output(["DP-1"], "RayLiminalScreen1"), prefix + "RayLiminalScreen1")
 
     def test_each_extra_screen_has_its_own_permission(self):
         first, second = self.saved(), self.saved()
@@ -177,7 +214,7 @@ class PermissionTests(unittest.TestCase):
         portal = FakePortal(self.saved(), version=1)
         portal.open()
         self.assertEqual(set(portal.devices_options), {"types"})
-        self.assertEqual(portal.notices, [])
+        self.assertEqual(portal.notices, [desktop_window.PERMISSION_NOTICE])
 
     def test_owner_ignores_the_random_unit_part(self):
         owner = desktop_window.permission_owner
@@ -258,7 +295,7 @@ class CaptureTests(unittest.TestCase):
             def outputs(self):
                 return []
 
-            def new_output(self, _previous):
+            def new_output(self, _previous, _owner=""):
                 return "Virtual-virtual-xdp-kde-"
 
             def watch_size(self, _output, resized):
@@ -456,6 +493,23 @@ class InputSwitchTests(unittest.TestCase):
                            ([0x10000000 | 0x01000006], "Meta+Ins"), ([0], ""), ([], "")):
             self.assertEqual(desktop_window.key_label(keys), name)
 
+    def test_selected_screen_updates_launcher_without_switching_keyboard(self):
+        workspace = types.SimpleNamespace(start=unittest.mock.Mock(return_value=lambda: None))
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            switch = desktop_window.InputSwitch(workspace, directory, 42)
+            virtual = "Virtual-virtual-xdp-kde-RayLiminal2"
+            desktop_window.write_json(directory / "input-side.json", {
+                "serial": 0, "side": "glasses", "output": virtual,
+            })
+            switch.check()
+            switch.check()
+            self.assertEqual(workspace.start.call_count, 2)
+            self.assertEqual(workspace.start.call_args.args[1], {
+                "side": "glasses", "pid": 42, "selected": virtual,
+            })
+            self.assertFalse((directory / "pointer-move.json").exists())
+
     def test_follows_the_side_and_remembers_the_app(self):
         started, idle = [], []
         workspace = types.SimpleNamespace(glib=types.SimpleNamespace(Error=FakeGLib.Error, idle_add=idle.append))
@@ -540,28 +594,6 @@ class IconTests(unittest.TestCase):
             self.assertEqual(panel_host.find_icon(str(icons / "kate.svg"), []), str(icons / "kate.svg"))
             self.assertEqual(panel_host.find_icon("other", [folder]), "")
             self.assertEqual(panel_host.find_icon("", [folder]), "")
-
-
-class AskTests(unittest.TestCase):
-    def test_answer_travels_through_the_panel_directory(self):
-        with tempfile.TemporaryDirectory() as folder:
-            directory = Path(folder)
-            context = types.SimpleNamespace(pending=lambda: False)
-            workspace = kwin_workspace.Workspace.__new__(kwin_workspace.Workspace)
-            workspace.directory = directory
-            workspace.portal = types.SimpleNamespace(cancelled=False, closed=False)
-            workspace.glib = types.SimpleNamespace(
-                MainContext=types.SimpleNamespace(default=lambda: context))
-
-            def answer(_seconds):
-                question = json.loads((directory / "window-choices.json").read_text())
-                self.assertEqual(question["heading"], "Notice")
-                (directory / "window-choice.json").write_text(
-                    json.dumps({"token": question["token"], "id": "continue"}))
-
-            with patch.object(kwin_workspace.time, "sleep", answer):
-                self.assertTrue(workspace.confirm("Notice"))
-            self.assertEqual(list(directory.iterdir()), [])
 
 
 if __name__ == "__main__":

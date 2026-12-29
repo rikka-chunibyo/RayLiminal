@@ -9,6 +9,7 @@ signal output_started
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const CAPTURE_RATES := [20, 30, 60, 120]
 const DEFAULT_RATE := 60
+const DEFAULT_SHORTCUTS := {"layout": KEY_F2, "recenter": KEY_F3, "maximize": KEY_F4, "open": KEY_F8}
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 const SCREEN := "rayliminal:screen"
@@ -16,6 +17,7 @@ var capture_size := Vector2i(1920, 1080)
 var capture_rate := DEFAULT_RATE
 var vr_input := false
 var output_preferences := ConfigFile.new()
+var shortcuts: Dictionary = DEFAULT_SHORTCUTS.duplicate()
 
 var workspace: Node3D
 var panel_ids: Array[int] = []
@@ -29,6 +31,13 @@ var captured: Dictionary[int, ImageTexture] = {}
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	output_preferences.load("user://display.cfg")
+	var saved_bindings := {}
+	for action: String in shortcuts:
+		var key: Variant = output_preferences.get_value("shortcuts", action, DEFAULT_SHORTCUTS[action])
+		if key is int and key > 0 and key not in saved_bindings.values():
+			saved_bindings[action] = key
+	if saved_bindings.size() == shortcuts.size():
+		shortcuts = saved_bindings
 	preview = view
 	panel_index = selected
 	apply_frame = apply
@@ -138,6 +147,37 @@ func remember_app(app: String) -> void:
 	var history := ConfigFile.new()
 	history.set_value("apps", "recent", recent.slice(0, 8))
 	history.save("user://recent-apps.cfg")
+
+
+func can_pin_apps() -> bool:
+	return false
+
+
+func pinned_apps() -> Array:
+	return []
+
+
+func toggle_pinned_app(_app: String) -> void:
+	pass
+
+
+func bind_shortcut(action: String, key: int) -> bool:
+	if not shortcuts.has(action) or key <= 0:
+		return false
+	for other: String in shortcuts:
+		if other != action and shortcuts[other] == key:
+			return false
+	shortcuts[action] = key
+	output_preferences.set_value("shortcuts", action, key)
+	output_preferences.save("user://display.cfg")
+	return true
+
+
+func reset_shortcuts() -> void:
+	shortcuts = DEFAULT_SHORTCUTS.duplicate()
+	if output_preferences.has_section("shortcuts"):
+		output_preferences.erase_section("shortcuts")
+	output_preferences.save("user://display.cfg")
 
 
 ## What the toolbar button for closing this window really does.

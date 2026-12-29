@@ -149,6 +149,18 @@ func run() -> void:
 		await process_frame
 	var middle := controls.size / 2.0
 
+	var selections: Array[int] = []
+	displays.workspace_action.connect(func(action: String, index: int) -> void:
+		if action == "select":
+			selections.append(index)
+	)
+	displays._select_interacted_output({"routed": true})
+	check("hover does not select a screen", selections.is_empty())
+	var press := {"interacted_output": "Virtual-1", "interaction_stamp": 1}
+	displays._select_interacted_output(press)
+	displays._select_interacted_output(press)
+	check("KWin interaction selects its screen once", selections == [0])
+
 	check("app is a target", targets().any(func(panel: Dictionary) -> bool: return panel["output"] == "Virtual-1"))
 	click(middle)
 	await process_frame

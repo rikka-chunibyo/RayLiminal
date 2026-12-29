@@ -110,3 +110,5 @@ mkdir -p dist
 ./windows_bridge/build.sh
 ./android_bridge/build-apk.sh
 ```
+
+在 Android 应用列表中，点按**固定**可将应用放在最近使用的应用上方。主窗口的**快捷键**设置可更改布局、重新居中、最大化和打开操作的按键。

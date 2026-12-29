@@ -9,6 +9,7 @@ var trackpad_dialog := AcceptDialog.new()
 var pad := Trackpad.new()
 var output_was_active := false
 var next_output_poll := 0
+var favorites: Array = []
 
 var java: Variant
 var menu := AcceptDialog.new()
@@ -18,6 +19,13 @@ var status := Label.new()
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	super.setup(view, selected, apply, restore)
+	var preferences := ConfigFile.new()
+	if preferences.load("user://android-favorites.cfg") != OK:
+		# Migrate favorites saved by the earlier Android launcher build.
+		preferences.load("user://launcher.cfg")
+	var saved: Variant = preferences.get_value("start", "favorites", PackedStringArray())
+	if saved is PackedStringArray:
+		favorites.assign(saved)
 	if Engine.has_singleton("AndroidRuntime"):
 		var runtime: Variant = Engine.get_singleton("AndroidRuntime")
 		var bridge_class := JavaClassWrapper.wrap("io.github.rikkachunibyo.rayliminal.DisplayBridge")
@@ -103,6 +111,24 @@ func _setup_trackpad() -> void:
 			typing.clear()
 	typing.text_submitted.connect(func(_text: String) -> void: submit.call())
 	_button(keyboard, "Send text", submit)
+
+
+func can_pin_apps() -> bool:
+	return true
+
+
+func pinned_apps() -> Array:
+	return favorites
+
+
+func toggle_pinned_app(app: String) -> void:
+	if app in favorites:
+		favorites.erase(app)
+	else:
+		favorites.append(app)
+	var preferences := ConfigFile.new()
+	preferences.set_value("start", "favorites", PackedStringArray(favorites))
+	preferences.save("user://android-favorites.cfg")
 
 
 func app_entries() -> Array:

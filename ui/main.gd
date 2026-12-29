@@ -29,6 +29,7 @@ var restoring_id := -1
 var pending_share := -1
 var restore_deadline := 0
 var profile_dialog: ConfirmationDialog
+var shortcut_dialog: AcceptDialog
 var zoomed_id := -1
 var zoomed_layout := PackedFloat32Array()
 var zoomed_visibility: Array[bool] = []
@@ -120,6 +121,7 @@ func _ready() -> void:
 	var settings_row := _bar(stack)
 	if displays is LinuxDisplays or displays is AndroidDisplays:
 		_setup_capture(settings_row)
+	_button(settings_row, "Shortcuts", _open_shortcuts)
 	if OS.get_name() in ["Linux", "Android", "Windows"]:
 		driver_pose = RayNeoUsbPose.new()
 		driver_toggle = CheckButton.new()
@@ -203,6 +205,65 @@ func _apply_language(index: int) -> void:
 	if code.is_empty():
 		code = "zh_CN" if OS.get_locale_language() == "zh" else "en"
 	TranslationServer.set_locale(code)
+
+
+func _open_shortcuts() -> void:
+	shortcut_dialog = AcceptDialog.new()
+	shortcut_dialog.title = tr("Workspace shortcuts")
+	shortcut_dialog.ok_button_text = tr("Done")
+	var content := VBoxContainer.new()
+	content.custom_minimum_size.x = 360
+	shortcut_dialog.add_child(content)
+	var labels := {"layout": "Toggle layout mode", "recenter": "Recenter",
+		"maximize": "Maximize or restore", "open": "Add screen" if displays.adds_screens() else "Open app"}
+	var bindings := {}
+	var hint := Label.new()
+	for action: String in labels:
+		var row := HBoxContainer.new()
+		content.add_child(row)
+		var label := Label.new()
+		label.text = tr(labels[action])
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(label)
+		var button := Button.new()
+		button.text = OS.get_keycode_string(displays.shortcuts[action])
+		row.add_child(button)
+		bindings[action] = button
+		button.pressed.connect(func() -> void:
+			hint.text = tr("Press a shortcut")
+			button.set_meta("recording", true)
+		)
+		button.focus_exited.connect(func() -> void:
+			button.set_meta("recording", false)
+			hint.text = ""
+		)
+		button.gui_input.connect(func(event: InputEvent) -> void:
+			if not button.get_meta("recording", false) or not event is InputEventKey or not event.pressed or event.echo:
+				return
+			button.accept_event()
+			if event.keycode in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_NONE]:
+				return
+			if event.keycode == KEY_ESCAPE:
+				button.set_meta("recording", false)
+				hint.text = ""
+			elif displays.bind_shortcut(action, event.get_keycode_with_modifiers()):
+				button.set_meta("recording", false)
+				button.text = OS.get_keycode_string(displays.shortcuts[action])
+				hint.text = ""
+			else:
+				hint.text = tr("That shortcut is already in use.")
+		)
+	content.add_child(hint)
+	_button(content, "Reset shortcuts", func() -> void:
+		displays.reset_shortcuts()
+		for action: String in bindings:
+			bindings[action].text = OS.get_keycode_string(displays.shortcuts[action])
+		hint.text = ""
+	)
+	shortcut_dialog.confirmed.connect(shortcut_dialog.queue_free)
+	shortcut_dialog.canceled.connect(shortcut_dialog.queue_free)
+	add_child(shortcut_dialog)
+	shortcut_dialog.popup_centered()
 
 
 func _setup_capture(row: Container) -> void:
@@ -488,7 +549,8 @@ func _input(event: InputEvent) -> void:
 	if is_instance_valid(vr) and vr.active and is_instance_valid(vr.controls):
 		var hovered := get_viewport().gui_get_hovered_control()
 		if (hovered is BaseButton or hovered is LineEdit
-				or (is_instance_valid(profile_dialog) and profile_dialog.visible)):
+				or (is_instance_valid(profile_dialog) and profile_dialog.visible)
+				or (is_instance_valid(shortcut_dialog) and shortcut_dialog.visible)):
 			if event is InputEventMouseButton and not event.pressed:
 				vr.controls.cancel_input()
 			return

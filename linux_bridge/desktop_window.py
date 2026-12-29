@@ -28,6 +28,11 @@ KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
 FRAME_HEADER = struct.Struct("<IIIII")
 PERSIST_UNTIL_REVOKED = 2
+PERMISSION_BUS = "org.freedesktop.impl.portal.PermissionStore"
+PERMISSION_PATH = "/org/freedesktop/impl/portal/PermissionStore"
+PERMISSION_TABLE = "kde-authorized"
+PERMISSION_RESOURCE = "remote-desktop"
+SCREEN_PERMISSION_PREFIX = "RayLiminalScreen"
 RESTORE_SECONDS = 3
 RECONNECT_SECONDS = 0.5
 PORTAL_SIZE = (1920, 1080)
@@ -62,6 +67,33 @@ def permission_owner(cgroup):
     match = (re.match(r"app-(.+)-[^-]+\.scope$", unit)
              or re.match(r"app-([^@]+)(?:@.*)?\.service$", unit))
     return match[1] if match else ""
+
+
+def permission_store(gio, glib, method, signature, args):
+    bus = gio.bus_get_sync(gio.BusType.SESSION, None)
+    return bus.call_sync(PERMISSION_BUS, PERMISSION_PATH, PERMISSION_BUS, method,
+                         glib.Variant(signature, args), None, gio.DBusCallFlags.NONE, 3000, None)
+
+
+def authorize_screen(gio, glib, owner):
+    if not re.fullmatch(r"RayLiminalScreen[1-9][0-9]*", owner):
+        raise RuntimeError("KDE could not identify the RayLiminal screen helper.")
+    permission_store(gio, glib, "SetPermission", "(sbssas)",
+                     (PERMISSION_TABLE, True, PERMISSION_RESOURCE, owner, ["yes"]))
+
+
+def revoke_screen_permissions(gio, glib):
+    try:
+        approvals, _data = permission_store(gio, glib, "Lookup", "(ss)",
+                                            (PERMISSION_TABLE, PERMISSION_RESOURCE)).unpack()
+    except glib.Error as error:
+        if gio.DBusError.get_remote_error(error) == "org.freedesktop.portal.Error.NotFound":
+            return
+        raise
+    for owner in approvals:
+        if re.fullmatch(r"RayLiminalScreen[1-9][0-9]*", owner):
+            permission_store(gio, glib, "DeletePermission", "(sss)",
+                             (PERMISSION_TABLE, PERMISSION_RESOURCE, owner))
 
 
 class SavedPermission:
@@ -101,7 +133,7 @@ class SavedPermission:
 
 
 class ScreenCast:
-    def __init__(self, gio, glib, interactive=False, monitor=False, permission=None):
+    def __init__(self, gio, glib, interactive=False, monitor=False, permission=None, parent_window=""):
         self.gio, self.glib = gio, glib
         self.bus = gio.bus_get_sync(gio.BusType.SESSION, None)
         self.session = None
@@ -109,8 +141,9 @@ class ScreenCast:
         self.devices = 0
         self.interactive = interactive
         self.permission = permission
+        self.parent_window = parent_window
+        self.preauthorized = False
         self.notice = PERMISSION_NOTICE
-        self.confirm = lambda _notice: True
         self.report = lambda _message: None
         self.source = VIRTUAL_SOURCE if interactive else MONITOR_SOURCE if monitor else WINDOW_SOURCE
         self.closed_subscription = None
@@ -187,7 +220,7 @@ class ScreenCast:
 
     def can_persist(self):
         # RemoteDesktop accepts persist_mode and restore_token from version 2.
-        if not self.interactive or self.permission is None:
+        if not self.interactive or self.permission is None or self.preauthorized:
             return False
         try:
             version, = self.call("org.freedesktop.DBus.Properties", "Get",
@@ -216,8 +249,8 @@ class ScreenCast:
         interface = REMOTE_DESKTOP if self.interactive else SCREENCAST
         persist = self.can_persist()
         token = self.permission.token() if persist else ""
-        if persist and not token and not self.confirm(self.notice):
-            raise RuntimeError("Adding the screen was cancelled.")
+        if self.interactive and not token and not self.preauthorized:
+            self.report(self.notice)
         result = self.request(interface, "CreateSession", "(a{sv})", (),
                               {"session_handle_token": variant("s", "s" + uuid.uuid4().hex)})
         self.session = result["session_handle"]
@@ -238,7 +271,7 @@ class ScreenCast:
         if not self.interactive and properties.get("AvailableCursorModes", 0) & CURSOR_EMBEDDED:
             selection["cursor_mode"] = variant("u", CURSOR_EMBEDDED)
         self.request(SCREENCAST, "SelectSources", "(oa{sv})", (self.session,), selection)
-        result = self.request(interface, "Start", "(osa{sv})", (self.session, ""), {},
+        result = self.request(interface, "Start", "(osa{sv})", (self.session, self.parent_window), {},
                               PERMISSION_EXPIRED if token else None)
         if persist:
             self.permission.save(result.get("restore_token", ""))
@@ -521,13 +554,13 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
 
         workspace = Workspace(portal, directory)
         portal.report = lambda message: write_status(directory, message)
-        portal.confirm = workspace.confirm
         previous_outputs = workspace.outputs()
     node = portal.open()
     stream = None
     try:
         if workspace:
-            output = workspace.new_output(previous_outputs)
+            owner = portal.permission.owner if getattr(portal, "permission", None) else ""
+            output = workspace.new_output(previous_outputs, owner)
             (directory / "monitor-name").write_text(output)
             monitor = VirtualMonitor(portal, workspace, output, (width, height))
             monitor.prepare()
@@ -574,6 +607,8 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             if wait > 0:
                 time.sleep(min(wait, 0.01))
                 continue
+            if picture is None and time.monotonic() >= first_frame_deadline:
+                raise RuntimeError("The desktop portal approved sharing, but no usable frames arrived.")
             sample = stream.sink.emit("try-pull-sample", 50 * gst.MSECOND)
             if sample:
                 pacer.accept(time.monotonic())
@@ -586,8 +621,6 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                     raise RuntimeError("Unexpected PipeWire window frame size.")
                 pixels = buffer.extract_dup(0, buffer.get_size())
                 shown = False
-            elif picture is None and time.monotonic() >= first_frame_deadline:
-                raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
             if pixels is None or shown:
                 continue
             shown = True
@@ -630,6 +663,8 @@ class InputSwitch:
         self.serial = 0
         self.pending = None
         self.resume = ""
+        self.selected_output = ""
+        self.side = None
         self.place = None
         self.place_windows("glasses")
 
@@ -638,6 +673,9 @@ class InputSwitch:
             state = json.loads((self.directory / "input-side.json").read_text())
         except (OSError, ValueError):
             return True
+        output = state.get("output", "")
+        changed_output = output != self.selected_output
+        self.selected_output = output
         if state["serial"] != self.serial:
             # The effect lets go of the pointer within a frame or two. Move it only after that.
             self.serial, self.pending = state["serial"], state["side"]
@@ -647,6 +685,11 @@ class InputSwitch:
                 self.apply(side)
             except (RuntimeError, self.workspace.glib.Error) as error:
                 print(f"Switching keyboard and mouse failed: {error}", file=sys.stderr)
+        elif changed_output and self.side == "glasses":
+            try:
+                self.place_windows(self.side)
+            except (RuntimeError, self.workspace.glib.Error) as error:
+                print(f"Updating the launcher screen failed: {error}", file=sys.stderr)
         return True
 
     def place_windows(self, side):
@@ -655,7 +698,10 @@ class InputSwitch:
 
         if self.place:
             self.place()
-        self.place = self.workspace.start(PLACE_WINDOWS, {"side": side, "pid": self.parent},
+            self.place = None
+        self.side = side
+        self.place = self.workspace.start(PLACE_WINDOWS, {"side": side, "pid": self.parent,
+                                                          "selected": self.selected_output},
                                           lambda _result: None, "rayliminal-place") if side else None
 
     def apply(self, side):
@@ -728,6 +774,9 @@ def main():
     parser.add_argument("--fps", type=int, choices=(20, 30, 60, 120), default=60)
     parser.add_argument("--frame", type=Path)
     parser.add_argument("--permission", type=Path)
+    parser.add_argument("--parent-window", default="")
+    parser.add_argument("--preauthorize", action="store_true")
+    parser.add_argument("--revoke-preauthorization", action="store_true")
     parser.add_argument("--extra", action="store_true")
     parser.add_argument("--release-shortcut", type=Path)
     parser.add_argument("--parent", type=int, default=0)
@@ -737,6 +786,11 @@ def main():
     args = parser.parse_args()
     portal = None
     try:
+        if args.revoke_preauthorization:
+            from gi.repository import Gio, GLib
+            revoke_screen_permissions(Gio, GLib)
+            print("[]")
+            return 0
         gio, glib, gst = load_runtime()
         if args.check_json:
             print("[]")
@@ -746,14 +800,20 @@ def main():
         elif not args.check:
             if args.directory is None or not args.width or not args.height:
                 parser.error("directory, width and height are required")
-            portal = ScreenCast(gio, glib, args.interactive, args.monitor,
-                                SavedPermission(args.permission) if args.permission else None)
+            permission = SavedPermission(args.permission) if args.permission else None
+            portal = ScreenCast(gio, glib, args.interactive, args.monitor, permission, args.parent_window)
+            if args.interactive and args.preauthorize and permission is not None:
+                try:
+                    authorize_screen(gio, glib, permission.owner)
+                    portal.preauthorized = True
+                except (RuntimeError, glib.Error) as error:
+                    print(f"KDE pre-authorization failed: {error}", file=sys.stderr)
             if args.extra:
                 portal.notice = EXTRA_NOTICE
             capture(portal, gst, args.directory, args.width, args.height, args.interactive, args.fps, args.frame,
                     args.parent)
     except Exception as error:
-        if args.check_json:
+        if args.check_json or args.revoke_preauthorization:
             print(json.dumps([str(error)]))
         else:
             print(str(error), file=sys.stderr)
