@@ -61,6 +61,8 @@ Use **Settings → System → Display** in Windows to extend the desktop onto th
 
 In RayLiminal, select the glasses in the display picker and click **Present 3D scene**. On the spatial toolbar, use **Add screen** and choose a monitor. In VR, the same menu lists the desktop monitors. Screens use your existing Windows session, so you can move already open apps between screens. Click in a screen to point and type. Some apps require native desktop focus for shortcuts, title-bar movement or raw input. RayLiminal currently uses existing Windows displays. Create and arrange virtual monitors through their driver and Windows Display Settings.
 
+On the Microsoft Basic Render Driver, RayLiminal uses its main window for fullscreen output. Choose **Window tools → Stop output** to return to settings. You can also select this mode with `RayLiminal.exe -- --single-window-output`.
+
 ## RayNeo GT / GT Max head tracking
 
 Linux, Android, and Windows read raw IMU reports directly over USB and use RayLiminal's shared tracking code. Plug in the glasses over USB-C, close other glasses-control apps, and enable **Glasses tracking**. When the status shows a live pose, face forward and click **Recenter** or press R. The preview and external 3D output use the same orientation. The view holds the last pose if tracking stops and recenters when valid data resumes.

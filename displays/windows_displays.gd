@@ -1,10 +1,9 @@
 extends "res://displays/display_panels.gd"
 
-const SpatialOutput = preload("res://displays/spatial_output.gd")
 const NAVIGATION := {KEY_ENTER: 13, KEY_KP_ENTER: 13, KEY_BACKSPACE: 8, KEY_TAB: 9,
 	KEY_ESCAPE: 27, KEY_PAGEUP: 33, KEY_PAGEDOWN: 34, KEY_END: 35, KEY_HOME: 36,
 	KEY_LEFT: 37, KEY_UP: 38, KEY_RIGHT: 39, KEY_DOWN: 40, KEY_DELETE: 46}
-var output: SpatialOutput
+var output: Window
 var workers: Dictionary[int, Dictionary] = {}
 var request_number := 0
 var notice := ""
@@ -24,6 +23,12 @@ func is_output_active() -> bool:
 
 func open_label() -> String:
 	return "Add screen"
+
+
+func share_entries() -> Array:
+	if is_output_active():
+		return [{"id": "stop_output", "label": tr("Stop output")}]
+	return []
 
 
 func close_label(_id: int) -> String:

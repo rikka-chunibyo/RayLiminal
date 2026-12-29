@@ -12,6 +12,7 @@ const APP_ICON = preload("res://assets/rayliminal.png")
 const DemoPanel = preload("res://spatial/demo_panel.gd")
 const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
+const GlassesControls = preload("res://displays/glasses_controls.gd")
 const LOCALES := ["", "en", "zh_CN"]
 var settings_path := "user://layout.cfg"
 var workspace_preview: WorkspacePreview
@@ -42,6 +43,12 @@ var status := Label.new()
 var source_names: Array[String] = []
 var desktop_output: SpatialOutput
 var desktop_screens: OptionButton
+var settings_stack: VBoxContainer
+var windows_view: TextureRect
+var windows_controls: GlassesControls
+var windows_position: Vector2i
+var windows_size: Vector2i
+var windows_mode: Window.Mode
 var vr: VrSession
 var vr_button := Button.new()
 var vr_status := Label.new()
@@ -64,6 +71,7 @@ func _ready() -> void:
 	var language_index := _load_language()
 	theme = WorkspaceTheme.make()
 	var stack := VBoxContainer.new()
+	settings_stack = stack
 	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	stack.add_theme_constant_override("separation", 0)
 	add_child(stack)
@@ -116,12 +124,14 @@ func _ready() -> void:
 		desktop_output.controls.adapter = displays
 		add_child(desktop_output)
 		if displays is WindowsDisplays:
+			desktop_output.always_on_top = true
+			desktop_output.shortcut_closes = true
 			displays.output = desktop_output
 		desktop_screens = OptionButton.new()
 		header.add_child(desktop_screens)
 		_refresh_desktop_screens()
 		_button(header, "Present 3D scene", _present_desktop)
-		_button(header, "Stop output", desktop_output.stop)
+		_button(header, "Stop output", _stop_desktop_output)
 	if displays is AndroidDisplays:
 		header.add_child(displays.trackpad_button)
 
@@ -412,6 +422,7 @@ func _workspace_action(action: String, index: int) -> void:
 		"delete": _delete_panel(index)
 		"edit": save_timer.start()
 		"recenter": _recenter()
+		"stop_output": _stop_desktop_output()
 		"maximize": _toggle_zoom(index)
 		"follow": _toggle_follow(index)
 		"turn": _turn_window(index)
@@ -509,10 +520,71 @@ func _refresh_desktop_screens() -> void:
 
 func _present_desktop() -> void:
 	_refresh_desktop_screens()
-	if desktop_screens.selected >= 0:
-		if displays is WindowsDisplays:
-			displays.prepare_output(desktop_screens.selected)
-		desktop_output.present(scene, desktop_screens.selected)
+	var target := desktop_screens.selected
+	if target < 0:
+		return
+	if displays is WindowsDisplays:
+		displays.prepare_output(target)
+		var adapter_name := RenderingServer.get_video_adapter_name()
+		if adapter_name.contains("Microsoft Basic Render Driver") or "--single-window-output" in OS.get_cmdline_user_args():
+			_present_windows_in_main_window(target)
+			return
+	desktop_output.present(scene, target)
+	if displays is WindowsDisplays:
+		desktop_output.grab_focus()
+
+
+## The Windows software renderer can leave a second native viewport blank.
+func _present_windows_in_main_window(target: int) -> void:
+	var window := get_window()
+	windows_position = window.position
+	windows_size = window.size
+	windows_mode = window.mode
+	if windows_view == null:
+		windows_view = TextureRect.new()
+		windows_view.texture = scene.get_texture()
+		windows_view.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		windows_view.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(windows_view)
+		windows_view.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		windows_controls = GlassesControls.new()
+		windows_controls.adapter = displays
+		windows_controls.camera = scene.get_camera_3d()
+		windows_controls.draw_cursor = false
+		windows_view.add_child(windows_controls)
+		windows_view.resized.connect(_resize_windows_view)
+		window.focus_exited.connect(windows_controls.cancel_drag)
+	settings_stack.hide()
+	windows_view.show()
+	displays.output = window
+	window.mode = Window.MODE_WINDOWED
+	window.current_screen = target
+	window.mode = Window.MODE_FULLSCREEN
+	_resize_windows_view()
+	scene.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	windows_controls.reset_pointer.call_deferred()
+
+
+func _resize_windows_view() -> void:
+	if windows_view.visible:
+		scene.size = Vector2i(windows_view.size).max(Vector2i(2, 2))
+
+
+func _stop_desktop_output() -> void:
+	if windows_view == null or not windows_view.visible:
+		desktop_output.stop()
+		return
+	windows_controls.cancel_drag()
+	windows_controls.close_menu()
+	windows_view.hide()
+	settings_stack.show()
+	scene.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	displays.output = desktop_output
+	var window := get_window()
+	window.mode = Window.MODE_WINDOWED
+	window.size = windows_size
+	window.position = windows_position
+	window.mode = windows_mode
 
 
 func _process(delta: float) -> void:
@@ -603,6 +675,14 @@ func _rotate(degrees: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if windows_view != null and windows_view.visible:
+		if desktop_output._is_close_shortcut(event):
+			_stop_desktop_output()
+			get_viewport().set_input_as_handled()
+		elif not (is_instance_valid(profile_dialog) and profile_dialog.visible):
+			if windows_controls.handle_event(event):
+				get_viewport().set_input_as_handled()
+		return
 	if is_instance_valid(vr) and vr.active and is_instance_valid(vr.controls):
 		var hovered := get_viewport().gui_get_hovered_control()
 		if (hovered is BaseButton or hovered is LineEdit
