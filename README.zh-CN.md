@@ -41,6 +41,12 @@ Linux 或 Android 开启外接显示输出后，使用眼镜中的工具栏添�
 - 在 Linux 上，**Meta+Shift+X** 可关闭眼镜画面，Esc 键会发送给屏幕上的应用。在 Plasma 上，可在与 Meta+Shift+G 相同的位置更改该快捷键。也可在主窗口中点击**显示器 → 停止输出**关闭画面。
 - 在 Android 上，启动外接输出后，在手机上点击**触控板**。滑动移动光标，轻触执行点击。在应用模式下双指滑动可滚动，在布局模式下双指捏合可缩放面板。点击**拖动**或**旋转**可开始拖动，再轻触触控板结束。也可使用触控板上的文本输入框或返回按钮。Android 和 Shizuku 权限提示会显示在手机上。
 
+## Windows 屏幕
+
+在 Windows 中打开**设置 → 系统 → 显示**，将桌面扩展到眼镜和要使用的屏幕上。屏幕可以是实体显示器，也可以是单独安装的驱动创建的虚拟显示器。[Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) 为 Windows 10 和 11 提供签名驱动。
+
+在 RayLiminal 的显示选择器中选中眼镜并点击**显示 3D 场景**。在眼镜里的工具栏点击**添加屏幕**，然后选择显示器。在 VR 中也可以通过同一菜单选择桌面显示器。屏幕使用当前的 Windows 桌面会话，已打开的应用可以在显示器之间移动。点击屏幕中的应用即可尝试使用鼠标和键盘。部分应用需要原生桌面焦点才能接收快捷键、移动标题栏或处理原始输入。虚拟显示器的创建和排列由相应的驱动和 Windows 显示设置管理。
+
 ## RayNeo GT / GT Max 头部追踪
 
 Linux、Android 和 Windows 均通过 USB 直接读取 IMU 原始报告，并使用 RayLiminal 的共用追踪代码。通过 USB-C 连接眼镜，关闭其他眼镜控制应用，然后开启**眼镜追踪**。状态栏提示正在追踪后，请面向正前方，点击**重新居中**或按 R。预览和外接屏幕上的 3D 场景使用相同的头部朝向。追踪中断时画面会保持最后的姿态，收到有效数据后会重新居中。
@@ -102,7 +108,7 @@ godot --headless --path . --script tests/vr_pose.gd
 
 ## 构建测试包
 
-请使用 Godot 4.5.1 及其配套的导出模板。要构建包含原生接口的 APK，请在 Godot 中配置 Android SDK、JDK 17 和调试签名密钥库，并在终端中设置 `ANDROID_SDK_ROOT` 和 `JAVA_HOME`。安装与 Godot 版本配套的 Android 构建模板，以及 Android SDK Platform 35、Build Tools 35.0.0 和 NDK 28.1.13356709。构建脚本会将原生接口、Shizuku Provider 及固定版本的依赖加入生成的 Gradle 项目，然后导出经过调试签名的 ARM64 APK。Windows 构建脚本需要 MinGW-w64 x86-64 C++ 工具链，会生成两个未签名的可执行文件。分发时请将两者放在一起。
+请使用 Godot 4.5.1 及其配套的导出模板。要构建包含原生接口的 APK，请在 Godot 中配置 Android SDK、JDK 17 和调试签名密钥库，并在终端中设置 `ANDROID_SDK_ROOT` 和 `JAVA_HOME`。安装与 Godot 版本配套的 Android 构建模板，以及 Android SDK Platform 35、Build Tools 35.0.0 和 NDK 28.1.13356709。构建脚本会将原生接口、Shizuku Provider 及固定版本的依赖加入生成的 Gradle 项目，然后导出经过调试签名的 ARM64 APK。Windows 构建脚本需要 MinGW-w64 x86-64 C++ 工具链，会生成三个未签名的可执行文件。分发时请将三个文件放在一起。
 
 ```sh
 mkdir -p dist

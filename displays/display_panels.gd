@@ -109,6 +109,10 @@ func adds_screens() -> bool:
 	return false
 
 
+func open_label() -> String:
+	return "Add screen" if adds_screens() else "Open app"
+
+
 ## On other desktops this launcher opens the apps on a screen.
 func needs_launcher(_id: int) -> bool:
 	return false

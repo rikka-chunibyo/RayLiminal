@@ -585,7 +585,7 @@ func _draw() -> void:
 		var enabled: bool = i != 3 or adapter.panel_index.call() in adapter.panel_ids
 		var hover := enabled and rect.has_point(cursor) and started
 		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
-		var label: String = tr(_close_label() if i == 3 else "Add screen" if i == 2 and adapter.adds_screens() else BUTTONS[i])
+		var label: String = tr(_close_label() if i == 3 else adapter.open_label() if i == 2 else BUTTONS[i])
 		draw_string(font, rect.position + Vector2(0, 24), label, HORIZONTAL_ALIGNMENT_CENTER,
 			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else (TEXT if enabled else QUIET))
 	if is_launching():

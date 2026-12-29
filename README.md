@@ -55,6 +55,12 @@ RayLiminal's launcher is **Open app** in the toolbar on Android, and in **Window
 - On Linux, **Meta+Shift+X** closes the glasses view. Escape goes to the app on the screen. On Plasma you can change the shortcut in the same place as Meta+Shift+G. You can also close the view in the main window with **Displays → Stop output**.
 - On Android, tap **Trackpad** on the phone after starting external output. Swipe to move the cursor and tap to click. Two-finger swipes scroll in App mode and pinches resize panels in Layout mode. Hold one finger to drag. In Layout mode, tap with two fingers to start rotating the selected panel, then tap again to release it. Use the trackpad’s text field or Back button as needed. Android and Shizuku permission prompts use the phone screen.
 
+## Windows screens
+
+Use **Settings → System → Display** in Windows to extend the desktop onto the glasses and any screens you want to show. A screen can be a physical monitor or a virtual monitor created by a separately installed driver. [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) provides signed virtual monitors for Windows 10 and 11.
+
+In RayLiminal, select the glasses in the display picker and click **Present 3D scene**. On the spatial toolbar, use **Add screen** and choose a monitor. In VR, the same menu lists the desktop monitors. Screens use your existing Windows session, so you can move already open apps between screens. Click in a screen to point and type. Some apps require native desktop focus for shortcuts, title-bar movement or raw input. RayLiminal currently uses existing Windows displays. Create and arrange virtual monitors through their driver and Windows Display Settings.
+
 ## RayNeo GT / GT Max head tracking
 
 Linux, Android, and Windows read raw IMU reports directly over USB and use RayLiminal's shared tracking code. Plug in the glasses over USB-C, close other glasses-control apps, and enable **Glasses tracking**. When the status shows a live pose, face forward and click **Recenter** or press R. The preview and external 3D output use the same orientation. The view holds the last pose if tracking stops and recenters when valid data resumes.
@@ -114,7 +120,7 @@ Run without `--headless` on a graphical desktop or under Xvfb to also check that
 
 ## Build the test packages
 
-Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. Install the matching Godot Android build template, Android SDK Platform 35, Build Tools 35.0.0 and NDK 28.1.13356709. The script adds the native bridge, the Shizuku provider and its pinned libraries to the generated Gradle project, then exports the debug-signed ARM64 APK. The Windows script requires a MinGW-w64 x86-64 C++ toolchain and builds two unsigned executables. Distribute both files together.
+Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. Install the matching Godot Android build template, Android SDK Platform 35, Build Tools 35.0.0 and NDK 28.1.13356709. The script adds the native bridge, the Shizuku provider and its pinned libraries to the generated Gradle project, then exports the debug-signed ARM64 APK. The Windows script requires a MinGW-w64 x86-64 C++ toolchain and builds three unsigned executables. Distribute all three together.
 
 ```sh
 mkdir -p dist

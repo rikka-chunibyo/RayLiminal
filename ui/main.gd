@@ -2,6 +2,7 @@ extends Control
 
 const AndroidDisplays = preload("res://displays/android_displays.gd")
 const LinuxDisplays = preload("res://displays/linux_displays.gd")
+const WindowsDisplays = preload("res://displays/windows_displays.gd")
 const DisplayPanels = preload("res://displays/display_panels.gd")
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const VrSession = preload("res://xr/vr_session.gd")
@@ -93,6 +94,7 @@ func _ready() -> void:
 	match OS.get_name():
 		"Android": displays = AndroidDisplays.new()
 		"Linux": displays = LinuxDisplays.new()
+		"Windows": displays = WindowsDisplays.new()
 		_: displays = DisplayPanels.new()
 	add_child(displays)
 	displays.setup(scene, func() -> int: return _panel_id(selected), _show_platform_frame, _restore_platform_panel)
@@ -113,6 +115,8 @@ func _ready() -> void:
 		desktop_output.force_native = true
 		desktop_output.controls.adapter = displays
 		add_child(desktop_output)
+		if displays is WindowsDisplays:
+			displays.output = desktop_output
 		desktop_screens = OptionButton.new()
 		header.add_child(desktop_screens)
 		_refresh_desktop_screens()
@@ -122,7 +126,7 @@ func _ready() -> void:
 		header.add_child(displays.trackpad_button)
 
 	var settings_row := _bar(stack)
-	if displays is LinuxDisplays or displays is AndroidDisplays:
+	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
 		_setup_capture(settings_row)
 	_button(settings_row, "Shortcuts", _open_shortcuts)
 	if OS.get_name() in ["Linux", "Android", "Windows"]:
@@ -264,7 +268,7 @@ func _open_shortcuts() -> void:
 	content.custom_minimum_size.x = 360
 	shortcut_dialog.add_child(content)
 	var labels := {"layout": "Toggle layout mode", "recenter": "Recenter",
-		"maximize": "Maximize or restore", "open": "Add screen" if displays.adds_screens() else "Open app"}
+		"maximize": "Maximize or restore", "open": displays.open_label()}
 	var bindings := {}
 	var hint := Label.new()
 	for action: String in labels:
@@ -506,6 +510,8 @@ func _refresh_desktop_screens() -> void:
 func _present_desktop() -> void:
 	_refresh_desktop_screens()
 	if desktop_screens.selected >= 0:
+		if displays is WindowsDisplays:
+			displays.prepare_output(desktop_screens.selected)
 		desktop_output.present(scene, desktop_screens.selected)
 
 
