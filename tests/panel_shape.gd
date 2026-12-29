@@ -108,17 +108,17 @@ func check_frames() -> void:
 	displays.panel_ids = [3]
 	displays.active = [3]
 	var shown: Array = []
-	displays.apply_frame = func(id: int, texture: Texture2D) -> void: shown.append([id, texture.get_size()])
+	displays.apply_frame = func(id: int, texture: Texture2D, ratio: float) -> void: shown.append([id, texture.get_size(), ratio])
 	check("before the first frame", displays._panel_size(3) == displays.capture_size)
 	var target := displays.instance_dir.path_join("panel-3.rgba")
-	for frame: Array in [[1, 4, 2, 32], [2, 3, 5, 60], [3, 3, 5, 59]]:
+	for frame: Array in [[1, 4, 2, 4, 2, 32], [2, 3, 5, 5, 10, 60], [3, 3, 5, 10, 8, 60], [4, 3, 5, 3, 5, 59]]:
 		var file := FileAccess.open(target, FileAccess.WRITE)
-		for value: int in frame.slice(0, 3):
+		for value: int in frame.slice(0, 5):
 			file.store_32(value)
-		file.store_buffer(PackedByteArray(range(frame[3])))
+		file.store_buffer(PackedByteArray(range(frame[5])))
 		file.close()
 		displays._process(0.0)
-	check("each frame brings its size", shown == [[3, Vector2(4, 2)], [3, Vector2(3, 5)]] and displays._panel_size(3) == Vector2i(3, 5))
+	check("each frame brings its size and shape", shown == [[3, Vector2(4, 2), 2.0], [3, Vector2(3, 5), 0.5], [3, Vector2(3, 5), 1.25]] and displays._panel_size(3) == Vector2i(3, 5))
 	DirAccess.remove_absolute(target)
 	DirAccess.remove_absolute(displays.instance_dir)
 	displays.workspace.free()

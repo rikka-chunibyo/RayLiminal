@@ -9,6 +9,9 @@ signal output_started
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const CAPTURE_RATES := [20, 30, 60, 120]
 const DEFAULT_RATE := 60
+const DESKTOP_WINDOW := "rayliminal:desktop-window"
+const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
+const SCREEN := "rayliminal:screen"
 var capture_size := Vector2i(1920, 1080)
 var capture_rate := DEFAULT_RATE
 var vr_input := false
@@ -42,7 +45,8 @@ static func saved_rate(preferences: ConfigFile) -> int:
 	return CAPTURE_RATES[position] if position is int and position in [0, 2] else DEFAULT_RATE
 
 
-func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i) -> void:
+## The window gets the given ratio of width to height, or else that of the picture.
+func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i, ratio := 0.0) -> void:
 	if index not in panel_ids or pixels.size() != size.x * size.y * 4:
 		return
 	var image := Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBA8, pixels)
@@ -50,7 +54,7 @@ func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i) -> void:
 		captured[index] = ImageTexture.create_from_image(image)
 	else:
 		captured[index].update(image)
-	apply_frame.call(index, captured[index])
+	apply_frame.call(index, captured[index], ratio)
 
 
 func restore_texture(index: int) -> void:
@@ -89,6 +93,34 @@ func send_key(_event: InputEventKey, _from_output := false) -> bool:
 
 func app_entries() -> Array:
 	return []
+
+
+## Screens are empty at first. A desktop that can use them opens apps there with its own launcher.
+func adds_screens() -> bool:
+	return false
+
+
+## On other desktops this launcher opens the apps on a screen.
+func needs_launcher(_id: int) -> bool:
+	return false
+
+
+func open_on_screen(_id: int, _app: String) -> void:
+	pass
+
+
+func switch_app(_id: int) -> void:
+	pass
+
+
+## Entries for Window tools that open something, with the same keys as app entries.
+func share_entries() -> Array:
+	return []
+
+
+## What to open for a window of a saved workspace.
+func saved_app(app: String) -> String:
+	return app
 
 
 ## The apps opened last, newest first.
@@ -152,14 +184,6 @@ func output_status() -> String:
 
 func pending_window_choice() -> Dictionary:
 	return {}
-
-
-func can_switch_window(_id: int) -> bool:
-	return false
-
-
-func switch_window(_id: int, _app: String) -> void:
-	pass
 
 
 ## Turning a window changes the size of its display, so the app lays itself out again.

@@ -10,6 +10,9 @@ var source: Camera3D
 var output_camera := Camera3D.new()
 # Keyboard and mouse are on the desktop. The view stays visible and only a click brings them back.
 var is_input_away := false
+# On Linux, Escape belongs to the app on the screen. On Plasma, KDE handles the shortcut instead.
+var escape_closes := true
+var shortcut_closes := false
 
 
 func _ready() -> void:
@@ -74,10 +77,20 @@ func has_dialog() -> bool:
 	return get_children().any(func(child: Node) -> bool: return child is Window and child.visible)
 
 
+## The same keys as CLOSE_KEY in kwin_workspace.py.
+func _is_close_shortcut(event: InputEvent) -> bool:
+	return (event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_X
+		and event.meta_pressed and event.shift_pressed and not event.ctrl_pressed and not event.alt_pressed)
+
+
 func _handle_input(event: InputEvent) -> void:
 	if is_input_away:
 		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
 			input_wanted.emit()
+		return
+	if shortcut_closes and _is_close_shortcut(event):
+		set_input_as_handled()
+		stop()
 		return
 	if has_dialog():
 		# This window sees the dialog's input too. Nothing behind the dialog may react to it.
@@ -85,5 +98,5 @@ func _handle_input(event: InputEvent) -> void:
 		return
 	if controls.handle_event(event):
 		set_input_as_handled()
-	elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+	elif escape_closes and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
 		stop()

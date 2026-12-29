@@ -94,6 +94,22 @@ func check_switch(middle: Vector2) -> void:
 	put("switch-request", '"glasses"')
 	displays._poll_switch()
 	check("the first press can enter the glasses", not output.is_input_away and side()["side"] == "glasses")
+	output._handle_input(escape)
+	check("Escape does not close the view", output.visible)
+	var close := InputEventKey.new()
+	close.keycode = KEY_X
+	close.meta_pressed = true
+	close.shift_pressed = true
+	close.pressed = true
+	for own_shortcut in [false, true]:
+		output.shortcut_closes = own_shortcut
+		output._handle_input(close)
+		check("the keys close the view only without KDE's shortcut", output.visible != own_shortcut)
+	output.show()
+	put("close-request")
+	displays._poll_switch()
+	check("KDE's shortcut closes the view", not output.visible and not FileAccess.file_exists(runtime.path_join("close-request")))
+	output.show()
 	displays._switch_input(true)
 	output.hide()
 	displays._update_spatial_pointer()
@@ -176,12 +192,12 @@ func run() -> void:
 
 	await process_frame
 	var bar: Dictionary = controls.title_bars[0]
-	var names := {"close": "Release app", "maximize": "Maximize or restore", "follow": "Follow my head",
+	var names := {"close": "Remove screen", "maximize": "Maximize or restore", "follow": "Follow my head",
 		"turn": "Turn to portrait", "resize": "Drag to resize"}
 	for part: String in names:
-		controls.set_cursor((bar[part] as Rect2).get_center())
+		controls.set_cursor(bar["frame"] * (bar[part] as Rect2).get_center())
 		check("name of " + part, controls.hint() == names[part])
-	controls.set_cursor((bar["title"] as Rect2).position + Vector2(9, 9))
+	controls.set_cursor(bar["frame"] * ((bar["title"] as Rect2).position + Vector2(9, 9)))
 	check("no name on the title", controls.hint().is_empty())
 
 	displays.output_preferences.clear()

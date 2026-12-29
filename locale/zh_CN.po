@@ -42,9 +42,6 @@ msgstr "相邻面板之间的夹角"
 msgid "App Back"
 msgstr "应用返回"
 
-msgid "App executable not found: %s. Install it or enter another command."
-msgstr "找不到应用程序 %s。请先安装该应用或输入其他命令。"
-
 msgid "App input failed: %s"
 msgstr "应用输入失败：%s"
 
@@ -129,9 +126,6 @@ msgstr "拖动以移动面板 · 按 WASD 转动视角"
 msgid "Edit panels"
 msgstr "编辑面板"
 
-msgid "Enter a Linux app command."
-msgstr "请输入 Linux 应用命令。"
-
 msgid "Enter an installed Android package ID."
 msgstr "请输入已安装的 Android 应用包名。"
 
@@ -212,12 +206,6 @@ msgstr "正在通过 Shizuku 打开 %s…"
 
 msgid "Output             Preview window"
 msgstr "输出　　　预览窗口"
-
-msgid "Panel %d exited. See %s."
-msgstr "面板 %d 已退出。请查看 %s。"
-
-msgid "Panel %d running on %s."
-msgstr "面板 %d 正在 %s 上运行。"
 
 msgid "Panel %d stopped."
 msgstr "面板 %d 已关闭。"
@@ -318,9 +306,6 @@ msgstr "停止输出"
 msgid "Stop panel"
 msgstr "关闭面板"
 
-msgid "Stop the current panel before launching another app in it."
-msgstr "请先关闭此面板，再在其中启动其他应用。"
-
 msgid "System language"
 msgstr "系统语言"
 
@@ -375,8 +360,8 @@ msgstr "工作区"
 msgid "Xvfb did not start. See xvfb.log."
 msgstr "Xvfb 未启动。请查看 xvfb.log。"
 
-msgid "Xvfb is required for app panels. On Debian or Ubuntu, run: sudo apt install xvfb"
-msgstr "应用面板需要 Xvfb。在 Debian 或 Ubuntu 上运行 sudo apt install xvfb。"
+msgid "Xvfb is required for screens. On Debian or Ubuntu, run: sudo apt install xvfb"
+msgstr "屏幕需要 Xvfb。在 Debian 或 Ubuntu 上，请运行：sudo apt install xvfb"
 
 msgid "Xvfb stopped before opening a display. See xvfb.log."
 msgstr "Xvfb 在打开显示器之前已停止。请查看 xvfb.log。"
@@ -447,9 +432,6 @@ msgstr "眼镜追踪安装未完成。"
 msgid "USB tracking helper stopped. Toggle tracking to restart it."
 msgstr "USB 追踪程序已停止。关闭再开启追踪即可重启。"
 
-msgid "Panel %d exited. %s"
-msgstr "面板 %d 已退出。%s"
-
 msgid "Add panel"
 msgstr "添加面板"
 
@@ -513,9 +495,6 @@ msgstr "应用"
 msgid "Layout"
 msgstr "布局"
 
-msgid "Close app"
-msgstr "关闭应用"
-
 msgid "Delete panel"
 msgstr "删除面板"
 
@@ -558,8 +537,8 @@ msgstr "选择窗口"
 msgid "Install Linux support"
 msgstr "安装 Linux 支持"
 
-msgid "Use Open app on the glasses display."
-msgstr "请在眼镜显示器上选择「打开应用」。"
+msgid "Use Add screen on the glasses display."
+msgstr "请在眼镜显示器上使用「添加屏幕」。"
 
 msgid "Increase window spacing"
 msgstr "增大窗口间距"
@@ -588,20 +567,14 @@ msgstr "无法启动 Linux 安装。"
 msgid "KDE pointer setup did not finish."
 msgstr "KDE 指针安装未完成。"
 
-msgid "Linux support is ready. Use Open app on the glasses display."
-msgstr "Linux 支持已就绪。请在眼镜显示器上选择「打开应用」。"
+msgid "Linux support is ready. Use Add screen on the glasses display."
+msgstr "Linux 支持已就绪。请在眼镜显示器上使用「添加屏幕」。"
 
 msgid "Linux setup did not finish."
 msgstr "Linux 安装未完成。"
 
 msgid "Install Linux support from the Displays settings first."
 msgstr "请先在「显示器」设置中安装 Linux 支持。"
-
-msgid "Clicks cannot reach this app yet. In the main window, open Displays and choose Install KDE spatial pointer."
-msgstr "点击暂时无法传到此应用。请在主窗口中打开「显示器」，然后选择「安装 KDE 空间指针」。"
-
-msgid "Clicks cannot reach this app: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
-msgstr "点击无法传到此应用：KDE 特效 RayLiminal Spatial Pointer 未启用。请在「系统设置 → 桌面特效」中启用。如果列表中没有，说明此版本不包含该特效。"
 
 msgid "Layout mode is on, so clicks do not reach the app. Choose App in the toolbar to use it."
 msgstr "当前为布局模式，点击不会传到应用。请在工具栏中选择「应用」来使用它。"
@@ -648,41 +621,14 @@ msgstr "无法启动 PipeWire 窗口画面。"
 msgid "The desktop portal approved sharing, but no window frames arrived."
 msgstr "桌面门户已允许分享，但未收到窗口画面。"
 
-msgid "The selected app is no longer installed."
-msgstr "所选应用已不再安装。"
-
 msgid "RayLiminal could not connect to the Plasma window manager."
 msgstr "RayLiminal 无法连接 Plasma 窗口管理器。"
-
-msgid "KWin could not load RayLiminal's window-placement script."
-msgstr "KWin 无法载入 RayLiminal 的窗口放置脚本。"
-
-msgid "KWin did not finish the window-placement request."
-msgstr "KWin 未完成窗口放置请求。"
 
 msgid "RayLiminal could not identify the new Plasma virtual monitor."
 msgstr "RayLiminal 无法识别新的 Plasma 虚拟显示器。"
 
-msgid "The desktop could not launch the selected app."
-msgstr "桌面无法启动所选应用。"
-
-msgid "RayLiminal could not match the app's window. If it opened on the desktop, it is still running there."
-msgstr "RayLiminal 无法找到该应用的窗口。如果应用已在桌面上打开，它仍在运行。"
-
-msgid "The app window or its virtual monitor closed before it could be moved."
-msgstr "应用窗口或虚拟显示器在移动之前已关闭。"
-
-msgid "Pointer released. Desktop apps are still open."
-msgstr "指针已释放。桌面应用仍然打开。"
-
 msgid "Choose a source in the system sharing dialog."
 msgstr "请在系统共享对话框中选择来源。"
-
-msgid "This panel is already in use. Stop it before opening a desktop app."
-msgstr "此面板正在使用。请先关闭它，再打开桌面应用。"
-
-msgid "Finish setting up the current desktop monitor first."
-msgstr "请先完成当前桌面显示器的设置。"
 
 msgid "Panel tools"
 msgstr "面板工具"
@@ -699,8 +645,8 @@ msgstr "请使用目标显示器上的工具栏管理工作区。"
 msgid "Swipe to move · Tap to click · Hold to drag"
 msgstr "滑动以移动 · 轻触以点击 · 长按以拖动"
 
-msgid "The Linux display worker stopped. Open an app to restart it."
-msgstr "Linux 显示进程已停止。打开应用可重新启动它。"
+msgid "The Linux display worker stopped. Add a screen to restart it."
+msgstr "Linux 显示进程已停止。添加屏幕即可重新启动。"
 
 msgid "Close window"
 msgstr "关闭窗口"
@@ -735,53 +681,26 @@ msgstr "分享整个显示器"
 msgid "Keyboard"
 msgstr "键盘"
 
-msgid "Capture resolution for new app windows"
-msgstr "新应用窗口的捕获分辨率"
+msgid "Capture resolution for new windows"
+msgstr "新窗口的捕获分辨率"
 
-msgid "Capture frame rate for new app windows"
-msgstr "新应用窗口的捕获帧率"
+msgid "Capture frame rate for new windows"
+msgstr "新窗口的捕获帧率"
 
 msgid "KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on your desktop. Allow it and leave the checkbox selected."
 msgstr "KDE 会请求一次鼠标和键盘操作权限，询问将在桌面上打开。请选择允许，并保持选项为选中状态。"
 
+msgid "KDE asks once for each extra screen, because it treats them as separate apps. The question opens on your desktop. Allow it and leave the checkbox selected."
+msgstr "KDE 会将每个新增的屏幕视为单独的应用，因此各请求一次权限，询问将在桌面上打开。请选择允许，并保持选项为选中状态。"
+
 msgid "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
 msgstr "已保存的 KDE 权限不再可用。请在桌面上确认 KDE 的权限请求。"
-
-msgid "KDE permission was not granted. Open the app again to retry."
-msgstr "未获得 KDE 权限。请再次打开应用重试。"
-
-msgid "Opening the app was cancelled."
-msgstr "已取消打开应用。"
-
-msgid "Choose another window"
-msgstr "选择其他窗口"
 
 msgid "Continue"
 msgstr "继续"
 
 msgid "Cancel"
 msgstr "取消"
-
-msgid "Open new window"
-msgstr "打开新窗口"
-
-msgid "Window selection cancelled."
-msgstr "已取消选择窗口。"
-
-msgid "Opening %s on the desktop monitor."
-msgstr "正在桌面显示器上打开 %s。"
-
-msgid "App ready. Move the mouse onto the panel to use it."
-msgstr "应用已就绪。将鼠标移到面板上即可使用。"
-
-msgid "App ready. Its window is on the desktop monitor."
-msgstr "应用已就绪。窗口在桌面显示器上。"
-
-msgid "Plasma limits app windows to 60 FPS. Shared monitors and windows can reach 120."
-msgstr "Plasma 将应用窗口限制为 60 FPS。分享的显示器和窗口可达到 120。"
-
-msgid "App windows get as close to 120 FPS as this computer allows. A lower resolution helps."
-msgstr "应用窗口能否接近 120 FPS 取决于这台电脑。可以减小分辨率。"
 
 msgid "120 FPS needs Android 14 or newer and a phone screen running at 120 Hz."
 msgstr "120 FPS 需要 Android 14 或更高版本，并且手机屏幕以 120 Hz 运行。"
@@ -791,9 +710,6 @@ msgstr "转为竖屏"
 
 msgid "Turn to landscape"
 msgstr "转为横屏"
-
-msgid "This window could not be turned."
-msgstr "无法旋转此窗口。"
 
 msgid "Follow my head"
 msgstr "跟随头部转动"
@@ -810,17 +726,74 @@ msgstr "输入以搜索应用"
 msgid "No app matches"
 msgstr "没有匹配的应用"
 
-msgid "Release app"
-msgstr "释放应用"
-
 msgid "Stop sharing"
 msgstr "停止分享"
 
-msgid "This app is already open. Choose a window."
-msgstr "此应用已打开。请选择窗口。"
+msgid "Add screen"
+msgstr "添加屏幕"
 
-msgid "This app has only one window. Choose it to move it here."
-msgstr "此应用只有一个窗口。选择后会将其移到这里。"
+msgid "Remove screen"
+msgstr "移除屏幕"
 
-msgid "This app can only have one window. Open it again and choose that window."
-msgstr "此应用只能有一个窗口。请重新打开并选择该窗口。"
+msgid "Switch app"
+msgstr "切换应用"
+
+msgid "Screen %d"
+msgstr "屏幕 %d"
+
+msgid "Adding a screen."
+msgstr "正在添加屏幕。"
+
+msgid "Adding the screen was cancelled."
+msgstr "已取消添加屏幕。"
+
+msgid "Screen ready. Move the mouse onto it and open apps with the KDE launcher."
+msgstr "屏幕已就绪。将鼠标移到屏幕上，用 KDE 启动器打开应用。"
+
+msgid "Screen ready. Choose an app for it."
+msgstr "屏幕已就绪。请为它选择应用。"
+
+msgid "Opening %s."
+msgstr "正在打开 %s。"
+
+msgid "%s closed. %s"
+msgstr "%s 已关闭。%s"
+
+msgid "Screen %d closed. %s"
+msgstr "屏幕 %d 已关闭。%s"
+
+msgid "Screen %d closed. See %s."
+msgstr "屏幕 %d 已关闭。请查看 %s。"
+
+msgid "Screens removed. Your apps are still open."
+msgstr "屏幕已移除。应用仍在运行。"
+
+msgid "This screen could not be turned."
+msgstr "无法旋转此屏幕。"
+
+msgid "This screen is already open."
+msgstr "此屏幕已打开。"
+
+msgid "Wait until the last screen is ready."
+msgstr "请等待上一个屏幕就绪。"
+
+msgid "KDE permission was not granted. Add the screen again to retry."
+msgstr "未获得 KDE 权限。请重新添加屏幕以重试。"
+
+msgid "KWin could not load RayLiminal's window script."
+msgstr "KWin 无法加载 RayLiminal 的窗口脚本。"
+
+msgid "KWin did not finish the window request."
+msgstr "KWin 未完成窗口请求。"
+
+msgid "Plasma limits screens to 60 FPS. Shared monitors and windows can reach 120."
+msgstr "Plasma 将屏幕限制为 60 FPS。分享的显示器和窗口可达到 120。"
+
+msgid "Screens get as close to 120 FPS as this computer allows. A lower resolution helps."
+msgstr "屏幕会在这台电脑允许的范围内尽量接近 120 FPS。降低分辨率会有帮助。"
+
+msgid "Clicks cannot reach this screen yet. In the main window, open Displays and choose Install KDE spatial pointer."
+msgstr "点击暂时无法传到此屏幕。请在主窗口中打开「显示器」，然后选择「安装 KDE 空间指针」。"
+
+msgid "Clicks cannot reach this screen: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
+msgstr "点击无法传到此屏幕：KDE 特效 RayLiminal Spatial Pointer 未启用。请在「系统设置 → 桌面特效」中启用。如果列表中没有，说明此版本不包含该特效。"

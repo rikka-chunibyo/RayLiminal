@@ -23,9 +23,9 @@ def panel(server_status):
     os.close(writer)
     result.x11 = types.SimpleNamespace(close=result.closed_with_xlib.append,
                                        socket=lambda _connection: result.connection_fd)
-    result.desktop_profile = False
     result.connection = 1
-    result.app = result.wm = result.snap_workspace = None
+    result.wm = result.snap_workspace = None
+    result.apps = []
     result.server = types.SimpleNamespace(poll=lambda: server_status, terminate=lambda: None,
                                           wait=lambda timeout=None: server_status)
     return result
@@ -61,6 +61,19 @@ class ProcessTests(unittest.TestCase):
     def test_finished_and_failed_apps_have_ended(self):
         self.assertTrue(panel_host.has_ended(self.wait_for_exit("exit 0")))
         self.assertTrue(panel_host.has_ended(self.wait_for_exit("exit 3")))
+
+    def test_a_screen_keeps_its_other_apps(self):
+        with tempfile.TemporaryDirectory() as folder:
+            (Path(folder) / "app-1.log").write_text("no display")
+            open_app = subprocess.Popen(["sleep", "5"], start_new_session=True)
+            apps = [(panel_host.DesktopApp(name, []), process, f"app-{index}.log") for index, (name, process) in enumerate(
+                (("Kate", open_app), ("Broken", self.wait_for_exit("exit 3")), ("Closed", self.wait_for_exit("exit 0"))))]
+            screen = types.SimpleNamespace(apps=list(apps), directory=Path(folder))
+            message = panel_host.remove_ended_apps(screen)
+            self.assertEqual(message["message"], "Broken closed. no display")
+            self.assertEqual(screen.apps, apps[:1])
+            os.killpg(open_app.pid, 15)
+            open_app.wait(5)
 
     def test_failed_launch_is_reported(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -25,6 +25,8 @@ var test_mode := false
 var window_sources: Array[Dictionary] = []
 var restore_ids: Array[int] = []
 var restoring_id := -1
+# A share that waits for an answer in the system dialog.
+var pending_share := -1
 var restore_deadline := 0
 var profile_dialog: ConfirmationDialog
 var zoomed_id := -1
@@ -214,8 +216,8 @@ func _setup_capture(row: Container) -> void:
 	for fps: int in DisplayPanels.CAPTURE_RATES:
 		rate.add_item("%d FPS" % fps)
 	rate.select(DisplayPanels.CAPTURE_RATES.find(DisplayPanels.saved_rate(preferences)))
-	resolution.tooltip_text = "Capture resolution for new app windows"
-	rate.tooltip_text = "Capture frame rate for new app windows"
+	resolution.tooltip_text = "Capture resolution for new windows"
+	rate.tooltip_text = "Capture frame rate for new windows"
 	row.add_child(resolution)
 	row.add_child(rate)
 	var note := Label.new()
@@ -244,13 +246,42 @@ func _window_title(id: int) -> String:
 
 
 func _launch_window(app: String, label: String) -> void:
+	var share: bool = app in [displays.DESKTOP_WINDOW, displays.DESKTOP_MONITOR]
+	_check_pending_share()
+	if share and pending_share >= 0:
+		# The dialog is on the desktop, where it is easy to miss. Another one would add a second window.
+		return
 	_restore_zoom()
-	_add_panel({"type": "app", "app": app, "label": label})
+	_add_panel({"type": "app", "app": app, "label": label if app != displays.SCREEN else _screen_label()})
 	selected = panel_ids.size() - 1
-	displays.launch_app_panel(panel_ids[selected], app)
-	if app not in [LinuxDisplays.DESKTOP_WINDOW, LinuxDisplays.DESKTOP_MONITOR]:
+	if app == displays.SCREEN:
+		# Screens open one after the other.
+		restore_ids.append(panel_ids[selected])
+	else:
+		displays.launch_app_panel(panel_ids[selected], app)
+		if share:
+			pending_share = panel_ids[selected]
+	if not app.begins_with("rayliminal:"):
 		displays.remember_app(app)
 	save_timer.start()
+
+
+## A share that was cancelled in the dialog leaves no empty window behind.
+func _check_pending_share() -> void:
+	var index := panel_ids.find(pending_share)
+	if index < 0 or displays.is_live_panel(pending_share):
+		pending_share = -1
+	elif displays.has_launch_failed(pending_share):
+		pending_share = -1
+		_delete_panel(index)
+
+
+func _screen_label() -> String:
+	var used := window_sources.map(func(source: Dictionary) -> String: return str(source.get("label", "")))
+	var number := 1
+	while tr("Screen %d") % number in used:
+		number += 1
+	return tr("Screen %d") % number
 
 
 func _panel_id(index: int) -> int:
@@ -267,9 +298,6 @@ func _workspace_action(action: String, index: int) -> void:
 		"delete": _delete_panel(index)
 		"edit": save_timer.start()
 		"recenter": _recenter()
-		"switch_window":
-			if index >= 0 and index < panel_ids.size():
-				displays.switch_window(panel_ids[index], str(window_sources[index].get("app", "")))
 		"maximize": _toggle_zoom(index)
 		"follow": _toggle_follow(index)
 		"turn": _turn_window(index)
@@ -372,10 +400,11 @@ func _present_desktop() -> void:
 
 
 func _process(delta: float) -> void:
-	workspace.update_follow(_view_basis(), delta)
+	_check_pending_share()
 	_restore_next_app()
 	if _driver_tracking_enabled():
 		_poll_driver_pose()
+	workspace.update_follow(_view_basis(), delta)
 
 
 func _view_basis() -> Basis:
@@ -385,6 +414,9 @@ func _view_basis() -> Basis:
 func _toggle_follow(index: int) -> void:
 	if index < 0 or index >= panel_ids.size():
 		return
+	if workspace.followed() >= 0:
+		# The place it had before it was maximized must not replace the one it gets now.
+		_restore_zoom()
 	workspace.follow(-1 if workspace.followed() == index else index, _view_basis())
 	save_timer.start()
 
@@ -543,8 +575,8 @@ func _reset_layout() -> void:
 	_restore_zoom()
 	spacing = 47.0
 	workspace.set_spacing(spacing)
-	workspace.reset_layout()
 	workspace.follow(-1)
+	workspace.reset_layout()
 	_save_layout()
 
 
@@ -554,12 +586,12 @@ func _dialog_host() -> Node:
 	return output if is_instance_valid(output) and output.visible else self
 
 
-func _show_platform_frame(id: int, texture: Texture2D) -> void:
+func _show_platform_frame(id: int, texture: Texture2D, ratio := 0.0) -> void:
 	var index := panel_ids.find(id)
 	if index < 0:
 		return
 	var shape := workspace.panel_size(index)
-	workspace.set_panel_texture(index, texture)
+	workspace.set_panel_texture(index, texture, ratio)
 	if shape != workspace.panel_size(index):
 		if zoomed_id >= 0:
 			var zoomed := panel_ids.find(zoomed_id)
@@ -610,6 +642,10 @@ func _load_layout() -> void:
 			if not source is Dictionary:
 				continue
 			if source.get("type") == "app" and source.get("app") is String:
+				var app: String = displays.saved_app(source["app"])
+				if app != source["app"]:
+					source["app"] = app
+					source["label"] = _screen_label()
 				_add_panel(source)
 				restore_ids.append(panel_ids[-1])
 			else:

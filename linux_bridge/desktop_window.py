@@ -26,14 +26,15 @@ VIRTUAL_SOURCE = 4
 POINTER_DEVICE = 2
 KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
-FRAME_HEADER = struct.Struct("<III")
+FRAME_HEADER = struct.Struct("<IIIII")
 PERSIST_UNTIL_REVOKED = 2
 RESTORE_SECONDS = 3
+RECONNECT_SECONDS = 0.5
 PORTAL_SIZE = (1920, 1080)
-SWITCH_ACTION = "RayLiminalSwitchInput"
-SWITCH_KEY = "Meta+Shift+G"
 PERMISSION_NOTICE = ("KDE asks once if RayLiminal may control the pointer and keyboard. The question opens on "
                      "your desktop. Allow it and leave the checkbox selected.")
+EXTRA_NOTICE = ("KDE asks once for each extra screen, because it treats them as separate apps. The question opens on "
+                "your desktop. Allow it and leave the checkbox selected.")
 PERMISSION_EXPIRED = "The saved KDE permission is no longer valid. Answer the KDE question on your desktop."
 
 
@@ -95,7 +96,7 @@ class SavedPermission:
                 json.dump(tokens, file)
             pending.replace(self.path)
         except OSError as error:
-            # The app still opens. KDE asks again next time.
+            # The screen still opens. KDE asks again next time.
             print(f"Could not save the KDE permission: {error}", file=sys.stderr)
 
 
@@ -104,10 +105,11 @@ class ScreenCast:
         self.gio, self.glib = gio, glib
         self.bus = gio.bus_get_sync(gio.BusType.SESSION, None)
         self.session = None
-        self.stream_size = None
+        self.stream_size = self.first_size = None
         self.devices = 0
         self.interactive = interactive
         self.permission = permission
+        self.notice = PERMISSION_NOTICE
         self.confirm = lambda _notice: True
         self.report = lambda _message: None
         self.source = VIRTUAL_SOURCE if interactive else MONITOR_SOURCE if monitor else WINDOW_SOURCE
@@ -171,7 +173,7 @@ class ScreenCast:
                 raise RuntimeError(f"Desktop window selection {reason}.")
             code, results = response
             if code == 1:
-                raise RuntimeError("KDE permission was not granted. Open the app again to retry."
+                raise RuntimeError("KDE permission was not granted. Add the screen again to retry."
                                    if self.interactive else "Desktop window selection cancelled.")
             if code != 0:
                 raise RuntimeError("The desktop portal could not share the window.")
@@ -214,8 +216,8 @@ class ScreenCast:
         interface = REMOTE_DESKTOP if self.interactive else SCREENCAST
         persist = self.can_persist()
         token = self.permission.token() if persist else ""
-        if persist and not token and not self.confirm(PERMISSION_NOTICE):
-            raise RuntimeError("Opening the app was cancelled.")
+        if persist and not token and not self.confirm(self.notice):
+            raise RuntimeError("Adding the screen was cancelled.")
         result = self.request(interface, "CreateSession", "(a{sv})", (),
                               {"session_handle_token": variant("s", "s" + uuid.uuid4().hex)})
         self.session = result["session_handle"]
@@ -245,16 +247,20 @@ class ScreenCast:
         if len(streams) != 1 or streams[0][1].get("source_type", default_source) != source:
             raise RuntimeError("The desktop portal did not return the requested window or virtual monitor.")
         self.devices = result.get("devices", 0)
-        self.stream_size = streams[0][1].get("logical_size", streams[0][1].get("size"))
+        self.stream_size = self.first_size = streams[0][1].get("logical_size", streams[0][1].get("size"))
         if self.interactive:
             if not self.devices & POINTER_DEVICE:
                 raise RuntimeError("Pointer access was not granted for the virtual monitor.")
+        return streams[0][0]
+
+    def remote(self):
+        """Open a new connection to PipeWire for the shared stream."""
         reply, fds = self.bus.call_with_unix_fd_list_sync(
             BUS_NAME, OBJECT, SCREENCAST, "OpenPipeWireRemote",
-            variant("(oa{sv})", (self.session, {})), self.glib.VariantType.new("(h)"),
+            self.glib.Variant("(oa{sv})", (self.session, {})), self.glib.VariantType.new("(h)"),
             self.gio.DBusCallFlags.NONE, 5000, None, None,
         )
-        return streams[0][0], fds.get(reply.unpack()[0])
+        return fds.get(reply.unpack()[0])
 
     def forward_input(self, node, capture_size, request):
         variant = self.glib.Variant
@@ -271,9 +277,14 @@ class ScreenCast:
                       variant("(oa{sv}dd)", (*args, float(request["dx"]), float(request["dy"]))))
             return
         width, height = self.stream_size or capture_size
-        x, y = request["xy"]
-        self.call(REMOTE_DESKTOP, "NotifyPointerMotionAbsolute",
-                  variant("(oa{sv}udd)", (*args, node, x * width, y * height)))
+        x, y = request["xy"][0] * width, request["xy"][1] * height
+        # The portal only accepts positions inside the size that the monitor had at the start.
+        limit = self.first_size or (width, height)
+        near = min(x, limit[0] - 1), min(y, limit[1] - 1)
+        self.call(REMOTE_DESKTOP, "NotifyPointerMotionAbsolute", variant("(oa{sv}udd)", (*args, node, *near)))
+        if near != (x, y):
+            self.call(REMOTE_DESKTOP, "NotifyPointerMotion",
+                      variant("(oa{sv}dd)", (*args, x - near[0], y - near[1])))
         button = int(request["button"])
         pressed = bool(request["pressed"])
         if button in (1, 2, 3):
@@ -331,7 +342,6 @@ class VirtualMonitor:
         self.portal, self.workspace, self.output, self.chosen = portal, workspace, output, chosen
         self.pixels = None
         self.scale = 1.0
-        self.source = None
         self.requested = chosen
         self.turning = None
         self.rotated = False
@@ -348,17 +358,13 @@ class VirtualMonitor:
             if not self.has_chosen_shape():
                 return
             self.turning = None
-        size = request_size(self.chosen, self.pixels)
-        if size != self.requested:
-            self.requested = size
-            if self.source:
-                self.source(size)
+        self.requested = request_size(self.chosen, self.pixels)
 
     def has_chosen_shape(self):
         return (self.pixels[1] > self.pixels[0]) == (self.chosen[1] > self.chosen[0])
 
     def turn(self, portrait):
-        """Make the monitor tall or wide. The app on it lays itself out again."""
+        """Make the monitor tall or wide. The windows on it lay themselves out again."""
         self.chosen = tuple(sorted(self.chosen, reverse=not portrait))
         if self.pixels and not self.has_chosen_shape():
             # Rotating works on every Plasma version, also where a virtual monitor has one fixed size.
@@ -375,7 +381,7 @@ class VirtualMonitor:
             if not self.has_chosen_shape():
                 self.chosen = self.chosen[::-1]
                 self.rotate(not self.rotated)
-                self.portal.report("This window could not be turned.")
+                self.portal.report("This screen could not be turned.")
 
     def close(self):
         self.stop()
@@ -409,12 +415,63 @@ def take_request(path):
     return contents
 
 
-def frame_pipeline(gst, source, width, height, shape=lambda: None):
-    """Pass on frames in the given shape, or else in the shape in which they arrive.
+class Stream:
+    """The picture of a shared source.
 
-    KWin always draws the whole virtual monitor into the stream. If the stream has another shape,
-    the picture arrives squeezed, and the shape of the monitor undoes that.
+    KWin 6.6 stops sending pictures when the size of a virtual monitor changes while the stream runs.
+    A new connection to the same stream works, so make one after every change.
     """
+
+    def __init__(self, portal, gst, node, width, height, monitor=None):
+        self.portal, self.gst, self.node, self.monitor = portal, gst, node, monitor
+        self.width, self.height = width, height
+        self.pipeline = self.fd = None
+        self.tries = 0
+        self.connect()
+
+    def connect(self):
+        self.close()
+        self.fd = self.portal.remote()
+        self.pipeline, self.sink = frame_pipeline(
+            self.gst, f"pipewiresrc fd={self.fd} path={self.node}", self.width, self.height)
+        self.source = self.pipeline.get_by_name("source")
+        self.bus = self.pipeline.get_bus()
+        self.pixels = self.monitor and self.monitor.pixels
+        self.fits = not self.monitor
+        self.started = time.monotonic()
+        if self.monitor:
+            # Older Plasma versions have one fixed size, so any other size must stay possible.
+            self.source.set_property("caps", self.gst.Caps.from_string(
+                "video/x-raw,width=%d,height=%d;video/x-raw" % self.monitor.requested))
+        if self.pipeline.set_state(self.gst.State.PLAYING) == self.gst.StateChangeReturn.FAILURE:
+            raise RuntimeError("Could not start the PipeWire window stream.")
+
+    def check(self):
+        """Connect again after the monitor changed, or if the picture still has the old shape."""
+        if not self.monitor or self.monitor.turning:
+            return
+        if self.monitor.pixels != self.pixels:
+            self.tries = 0
+            self.connect()
+        elif not self.fits and self.tries < 4 and time.monotonic() - self.started > RECONNECT_SECONDS:
+            self.tries += 1
+            self.connect()
+
+    def accept(self, picture):
+        """Whether to show this picture. One in the old shape was drawn before the change."""
+        size = self.monitor and self.monitor.pixels
+        self.fits = not size or abs(picture[0] * size[1] / (picture[1] * size[0]) - 1) < 0.01
+        return self.fits or self.tries >= 4
+
+    def close(self):
+        if self.pipeline:
+            self.pipeline.set_state(self.gst.State.NULL)
+            os.close(self.fd)
+        self.pipeline = None
+
+
+def frame_pipeline(gst, source, width, height):
+    """Pass on frames as they arrive, with no more pixels than chosen."""
     pipeline = gst.parse_launch(
         f"{source} ! capsfilter name=source caps=video/x-raw ! videoconvert ! videoscale add-borders=false ! "
         "capsfilter name=panel caps=video/x-raw,format=RGBA ! "
@@ -424,17 +481,17 @@ def frame_pipeline(gst, source, width, height, shape=lambda: None):
 
     size = None
 
-    def follow_shape(pad, _info):
+    def follow_size(pad, _info):
         # This runs in the stream's own thread before a frame continues, so no frame is ever stretched.
         nonlocal size
-        wanted = frame_size((width, height), shape() or caps_size(pad.get_current_caps()))
+        wanted = frame_size((width, height), caps_size(pad.get_current_caps()))
         if wanted != size:
             size = wanted
             panel.set_property("caps", gst.Caps.from_string(
                 "video/x-raw,format=RGBA,pixel-aspect-ratio=1/1,width=%d,height=%d" % size))
         return gst.PadProbeReturn.OK
 
-    pipeline.get_by_name("source").get_static_pad("src").add_probe(gst.PadProbeType.BUFFER, follow_shape)
+    pipeline.get_by_name("source").get_static_pad("src").add_probe(gst.PadProbeType.BUFFER, follow_size)
     return pipeline, pipeline.get_by_name("frames")
 
 
@@ -455,73 +512,55 @@ def write_status(directory, message):
     write_json(directory / "app-status.json", message)
 
 
-def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_path=None):
+def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_path=None, parent=0):
     from panel_host import FramePacer
 
     workspace = monitor = None
-    if app_path:
+    if screen:
         from kwin_workspace import Workspace
 
         workspace = Workspace(portal, directory)
         portal.report = lambda message: write_status(directory, message)
         portal.confirm = workspace.confirm
-        previous_outputs = workspace.snapshot()["outputs"]
-    node, fd = portal.open()
-    pipeline = None
+        previous_outputs = workspace.outputs()
+    node = portal.open()
+    stream = None
     try:
         if workspace:
             output = workspace.new_output(previous_outputs)
             (directory / "monitor-name").write_text(output)
             monitor = VirtualMonitor(portal, workspace, output, (width, height))
             monitor.prepare()
-        pipeline, sink = frame_pipeline(gst, f"pipewiresrc fd={fd} path={node}", width, height,
-                                        lambda: monitor and monitor.pixels)
-        source = pipeline.get_by_name("source")
-        if monitor:
-            def ask_for(size):
-                # Older Plasma versions have one fixed size, so any other size must stay possible.
-                source.set_property("caps", gst.Caps.from_string(
-                    "video/x-raw,width=%d,height=%d;video/x-raw" % size))
-
-            ask_for(monitor.requested)
-            monitor.source = ask_for
-        if pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE:
-            raise RuntimeError("Could not start the PipeWire window stream.")
-        bus = pipeline.get_bus()
+        stream = Stream(portal, gst, node, width, height, monitor)
         events = gst.MessageType.ERROR | gst.MessageType.EOS
         context = portal.glib.MainContext.default()
         sequence = 0
+        # KWin always draws the whole virtual monitor into the stream. If the stream keeps another shape,
+        # the picture arrives squeezed, and showing it in the shape of the monitor undoes that.
+        pixels = picture = None
+        shown = False
         first_frame_deadline = time.monotonic() + 15
         frame_path = frame_path or directory / "frame.rgba"
         pending = frame_path.with_suffix(".tmp")
         pacer = FramePacer(fps)
-        app_request = directory / "app.json"
         turn_request = directory / "turn.json"
         sizes = None
         if workspace:
-            place_app(workspace, app_path, output)
             (directory / "managed-ready").touch()
         while not portal.cancelled and not portal.closed:
             while context.pending():
                 context.iteration(False)
-            event = bus.pop_filtered(events)
+            event = stream.bus.pop_filtered(events)
             if event and event.type == gst.MessageType.ERROR:
                 error, _ = event.parse_error()
                 raise RuntimeError("Window capture failed: " + error.message)
             if event or portal.closed or portal.cancelled:
                 break
-            if workspace and app_request.exists():
-                requested = take_request(app_request)
-                try:
-                    place_app(workspace, requested["path"], output)
-                    message = "App ready. Its window is on the desktop monitor."
-                except (RuntimeError, portal.glib.Error) as error:
-                    message = str(error)
-                write_status(directory, message)
             if monitor:
                 if turn_request.exists():
                     monitor.turn(take_request(turn_request)["portrait"])
                 monitor.check_turn()
+                stream.check()
             if workspace:
                 for path in sorted(directory.glob("*.input")):
                     try:
@@ -535,45 +574,39 @@ def capture(portal, gst, directory, width, height, app_path=None, fps=60, frame_
             if wait > 0:
                 time.sleep(min(wait, 0.01))
                 continue
-            sample = sink.emit("try-pull-sample", 50 * gst.MSECOND)
-            if not sample:
-                if sequence == 0 and time.monotonic() >= first_frame_deadline:
-                    raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
+            sample = stream.sink.emit("try-pull-sample", 50 * gst.MSECOND)
+            if sample:
+                pacer.accept(time.monotonic())
+                size = caps_size(sample.get_caps())
+                if (monitor and monitor.turning) or not stream.accept(size):
+                    continue
+                buffer = sample.get_buffer()
+                picture = size
+                if buffer.get_size() != picture[0] * picture[1] * 4:
+                    raise RuntimeError("Unexpected PipeWire window frame size.")
+                pixels = buffer.extract_dup(0, buffer.get_size())
+                shown = False
+            elif picture is None and time.monotonic() >= first_frame_deadline:
+                raise RuntimeError("The desktop portal approved sharing, but no window frames arrived.")
+            if pixels is None or shown:
                 continue
-            pacer.accept(time.monotonic())
-            buffer = sample.get_buffer()
-            picture = caps_size(sample.get_caps())
-            if buffer.get_size() != picture[0] * picture[1] * 4:
-                raise RuntimeError("Unexpected PipeWire window frame size.")
-            delivered = {"stream": caps_size(source.get_static_pad("src").get_current_caps()), "monitor": monitor and portal.stream_size}
+            shown = True
+            shape = (monitor and monitor.pixels) or picture
+            delivered = {"stream": caps_size(stream.source.get_static_pad("src").get_current_caps()), "monitor": monitor and portal.stream_size}
             if delivered != sizes:
                 sizes = delivered
                 write_json(directory / "sizes.json", sizes)
             sequence = (sequence % 0xFFFFFFFF) + 1
             with pending.open("wb") as frame:
-                frame.write(FRAME_HEADER.pack(sequence, *picture))
-                frame.write(buffer.extract_dup(0, buffer.get_size()))
+                frame.write(FRAME_HEADER.pack(sequence, *picture, *shape))
+                frame.write(pixels)
             pending.replace(frame_path)
     finally:
-        if workspace:
-            workspace.give_back()
         if monitor:
+            workspace.clear(output, parent)
             monitor.close()
-        if pipeline:
-            pipeline.set_state(gst.State.NULL)
-        os.close(fd)
-
-
-def place_app(workspace, desktop_file, output):
-    try:
-        from gi.repository import GioUnix
-        app_info = GioUnix.DesktopAppInfo
-    except ImportError:
-        app_info = workspace.gio.DesktopAppInfo
-    application = app_info.new_from_filename(desktop_file)
-    if application is None:
-        raise RuntimeError("The selected app is no longer installed.")
-    workspace.place(application, output)
+        if stream:
+            stream.close()
 
 
 def key_label(keys):
@@ -597,6 +630,8 @@ class InputSwitch:
         self.serial = 0
         self.pending = None
         self.resume = ""
+        self.place = None
+        self.place_windows("glasses")
 
     def check(self):
         try:
@@ -614,8 +649,19 @@ class InputSwitch:
                 print(f"Switching keyboard and mouse failed: {error}", file=sys.stderr)
         return True
 
+    def place_windows(self, side):
+        """Open the launcher and new windows on the side that has keyboard and mouse. None ends it."""
+        from kwin_workspace import PLACE_WINDOWS
+
+        if self.place:
+            self.place()
+        self.place = self.workspace.start(PLACE_WINDOWS, {"side": side, "pid": self.parent},
+                                          lambda _result: None, "rayliminal-place") if side else None
+
     def apply(self, side):
-        from kwin_workspace import FOCUS, VIRTUAL_PREFIX
+        from kwin_workspace import FOCUS
+
+        self.place_windows(side)
 
         def receive(result):
             if side == "desktop":
@@ -628,11 +674,13 @@ class InputSwitch:
             stop()
             return False
 
-        stop = self.workspace.start(FOCUS, {"side": side, "pid": self.parent, "prefix": VIRTUAL_PREFIX,
+        stop = self.workspace.start(FOCUS, {"side": side, "pid": self.parent,
                                             "resume": self.resume}, receive, "rayliminal-input-" + side)
 
     def key(self):
         """The shortcut can be changed in KDE's settings, so ask for the current one."""
+        from kwin_workspace import SWITCH_ACTION, SWITCH_KEY
+
         try:
             keys, = self.workspace.call(
                 "/kglobalaccel", "org.kde.KGlobalAccel", "shortcut",
@@ -643,35 +691,20 @@ class InputSwitch:
             return SWITCH_KEY
 
 
-def register_release_shortcut(portal, directory, parent):
-    from kwin_workspace import VIRTUAL_PREFIX, Workspace
+def run_shortcuts(portal, directory, parent):
+    from kwin_workspace import SHORTCUTS, Workspace
 
     workspace = Workspace(portal, directory)
+    workspace.forget_old_shortcut()
     switch = InputSwitch(workspace, directory, parent)
-    script = f"""
-registerShortcut("{SWITCH_ACTION}", "Switch keyboard and mouse between RayLiminal and the desktop",
-                 "{SWITCH_KEY}", () => send(otherSide()));
-""" + """
-// The mouse may still be on a normal screen because it never entered the glasses view.
-function otherSide() {
-    const scene = workspace.windowList().find(window =>
-        window.pid === target.pid && String(window.caption) === "RayLiminal Spatial Output");
-    const {x, y} = workspace.cursorPos;
-    const output = workspace.screens.find(({geometry: area}) =>
-        x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
-    const inGlasses = output && scene && (output === scene.output || output.name.startsWith(target.prefix));
-    return inGlasses ? "desktop" : "glasses";
-}
-const ready = registerShortcut("RayLiminalReleasePointer", "Release RayLiminal pointer",
-                               "Meta+Shift+Escape", () => send("release"));
-send(ready ? "ready" : "unavailable");
-"""
     def on_event(event):
         if event == "ready":
             (directory / "release-ready").touch()
             write_json(directory / "switch-key.json", switch.key())
         elif event in {"desktop", "glasses"}:
             write_json(directory / "switch-request", event)
+        elif event == "close":
+            (directory / "close-request").touch()
         elif event == "release":
             (directory / "release-request").touch()
         elif event == "unavailable":
@@ -679,9 +712,10 @@ send(ready ? "ready" : "unavailable");
 
     timer = portal.glib.timeout_add(100, switch.check)
     try:
-        workspace.run(script, {"pid": parent, "prefix": VIRTUAL_PREFIX}, on_event=on_event)
+        workspace.run(SHORTCUTS, {"pid": parent}, on_event=on_event)
     finally:
         portal.glib.source_remove(timer)
+        switch.place_windows(None)
         (directory / "release-ready").unlink(missing_ok=True)
 
 
@@ -694,9 +728,9 @@ def main():
     parser.add_argument("--fps", type=int, choices=(20, 30, 60, 120), default=60)
     parser.add_argument("--frame", type=Path)
     parser.add_argument("--permission", type=Path)
+    parser.add_argument("--extra", action="store_true")
     parser.add_argument("--release-shortcut", type=Path)
     parser.add_argument("--parent", type=int, default=0)
-    parser.add_argument("--app", metavar="DESKTOP_FILE")
     parser.add_argument("directory", nargs="?", type=Path)
     parser.add_argument("width", nargs="?", type=int)
     parser.add_argument("height", nargs="?", type=int)
@@ -708,13 +742,16 @@ def main():
             print("[]")
         elif args.release_shortcut:
             portal = ScreenCast(gio, glib)
-            register_release_shortcut(portal, args.release_shortcut, args.parent)
+            run_shortcuts(portal, args.release_shortcut, args.parent)
         elif not args.check:
             if args.directory is None or not args.width or not args.height:
                 parser.error("directory, width and height are required")
             portal = ScreenCast(gio, glib, args.interactive, args.monitor,
                                 SavedPermission(args.permission) if args.permission else None)
-            capture(portal, gst, args.directory, args.width, args.height, args.app, args.fps, args.frame)
+            if args.extra:
+                portal.notice = EXTRA_NOTICE
+            capture(portal, gst, args.directory, args.width, args.height, args.interactive, args.fps, args.frame,
+                    args.parent)
     except Exception as error:
         if args.check_json:
             print(json.dumps([str(error)]))

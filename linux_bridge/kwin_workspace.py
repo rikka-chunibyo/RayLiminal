@@ -1,6 +1,5 @@
-"""Place regular desktop applications on a portal-created KWin output."""
+"""Arrange portal-created KWin outputs with small KWin scripts."""
 
-from collections import Counter
 import json
 from pathlib import Path
 import re
@@ -15,63 +14,11 @@ SCRIPTING = "org.kde.kwin.Scripting"
 CALLBACK = "org.rayliminal.Workspace"
 CALLBACK_PATH = "/org/rayliminal/Workspace"
 VIRTUAL_PREFIX = "Virtual-virtual-xdp-kde-"
-SNAPSHOT = """
-const windows = (workspace.stackingOrder || workspace.windowList()).filter(
-    window => window.normalWindow && !window.skipTaskbar
-);
-send({
-    outputs: workspace.screens.map(output => output.name),
-    active: workspace.activeWindow ? String(workspace.activeWindow.internalId) : "",
-    windows: windows.map(window => ({
-        id: String(window.internalId),
-        desktop: String(window.desktopFileName),
-        appClass: String(window.resourceClass),
-        title: String(window.caption),
-        output: window.output ? window.output.name : ""
-    }))
-});
-"""
-MOVE = """
-const output = workspace.screens.find(candidate => candidate.name === target.output);
-const window = workspace.windowList().find(candidate =>
-    candidate.normalWindow && String(candidate.internalId) === target.id);
-if (output && window) {
-    const place = window.frameGeometry;
-    const before = {
-        id: target.id, output: window.output ? window.output.name : "",
-        geometry: {x: place.x, y: place.y, width: place.width, height: place.height},
-        fullScreen: Boolean(window.fullScreen), minimized: Boolean(window.minimized), maximized: false
-    };
-    try {
-        const full = workspace.clientArea(KWin.MaximizeArea, window);
-        before.maximized = ["x", "y", "width", "height"].every(key => Math.abs(full[key] - place[key]) < 2);
-    } catch (error) {}
-    if (window.fullScreen) window.fullScreen = false;
-    try { window.tile = null; } catch (error) {}
-    if (window.maximizable) window.setMaximize(false, false);
-    workspace.sendClientToScreen(window, output);
-    window.minimized = false;
-    if (window.maximizable) window.setMaximize(true, true);
-    else if (window.resizeable) window.frameGeometry = output.geometry;
-    workspace.activeWindow = window;
-    send(before);
-} else {
-    send(false);
-}
-"""
-GIVE_BACK = """
-const output = workspace.screens.find(candidate => candidate.name === target.output);
-const window = workspace.windowList().find(candidate => String(candidate.internalId) === target.id);
-if (output && window) {
-    if (window.maximizable) window.setMaximize(false, false);
-    workspace.sendClientToScreen(window, output);
-    if (target.maximized) window.setMaximize(true, true);
-    else if (target.fullScreen) window.fullScreen = true;
-    else window.frameGeometry = target.geometry;
-    window.minimized = target.minimized;
-}
-send(true);
-"""
+SWITCH_ACTION = "RayLiminalSwitchInput"
+SWITCH_KEY = "Meta+Shift+G"
+CLOSE_KEY = "Meta+Shift+X"
+REMOVE_KEY = "Meta+Shift+Backspace"
+OUTPUTS = "send(workspace.screens.map(output => output.name));"
 WATCH_SIZE = """
 const output = workspace.screens.find(candidate => candidate.name === target.output);
 if (output) {
@@ -83,26 +30,99 @@ if (output) {
 }
 """
 
-FOCUS = """
-const scene = workspace.windowList().find(window =>
+# The three kinds of outputs: our virtual ones, the one that shows the glasses view, and normal ones.
+OUTPUT_KINDS = """
+const findScene = () => workspace.windowList().find(window =>
     window.pid === target.pid && String(window.caption) === "RayLiminal Spatial Output");
-const isVirtual = output => output && output.name.startsWith(target.prefix);
-const onDesktop = output => output && !isVirtual(output) && !(scene && output === scene.output);
+const isVirtual = output => output && output.name.startsWith("%s");
+const showsScene = output => {
+    const scene = findScene();
+    return output && scene && output === scene.output;
+};
+// Without glasses the view covers the only real screen. That screen is then the desktop as well.
+const isNormal = output => output && !isVirtual(output)
+    && (!showsScene(output) || workspace.screens.filter(other => !isVirtual(other)).length === 1);
+const outputUnder = ({x, y}) => workspace.screens.find(({geometry: area}) =>
+    x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
+""" % VIRTUAL_PREFIX
+
+# Runs as long as the glasses view is open.
+SHORTCUTS = OUTPUT_KINDS + """
+// The mouse may still be on a normal screen because it never entered the glasses view.
+registerShortcut("%s", "Switch keyboard and mouse between RayLiminal and the desktop", "%s", () => {
+    const output = outputUnder(workspace.cursorPos);
+    send(findScene() && (isVirtual(output) || showsScene(output)) ? "desktop" : "glasses");
+});
+registerShortcut("RayLiminalCloseView", "Close the RayLiminal glasses view", "%s", () => send("close"));
+const ready = registerShortcut("RayLiminalRemoveScreens", "Remove all RayLiminal screens", "%s",
+                               () => send("release"));
+send(ready ? "ready" : "unavailable");
+""" % (SWITCH_ACTION, SWITCH_KEY, CLOSE_KEY, REMOVE_KEY)
+
+# Runs as long as the glasses view is open, and starts again when keyboard and mouse change sides.
+PLACE_WINDOWS = OUTPUT_KINDS + """
+// Plasma opens its launcher on a screen with a panel, and new windows follow the launcher.
+// In the glasses, bring both to the screen that has the mouse, or had it before the toolbar.
+// On the desktop, KWin may still use the screen in the glasses that was active last.
+let last = "";
+const nameFor = window => {
+    if (target.side === "desktop") {
+        const normal = isNormal(window.output) ? window.output : workspace.screens.find(isNormal);
+        return normal ? normal.name : "";
+    }
+    const output = outputUnder(workspace.cursorPos);
+    if (isVirtual(output)) return output.name;
+    if (!showsScene(output)) return "";
+    const other = workspace.screens.find(({name}) => name === last) || workspace.screens.find(isVirtual);
+    return other ? other.name : "";
+};
+workspace.windowActivated.connect(window => {
+    if (window && isVirtual(window.output)) last = window.output.name;
+});
+workspace.windowAdded.connect(window => {
+    if (window.pid === target.pid || window.transient || !(window.normalWindow || window.appletPopup)) return;
+    const name = nameFor(window);
+    if (!name) return;
+    const move = () => {
+        const output = workspace.screens.find(candidate => candidate.name === name);
+        if (output && window.output !== output) workspace.sendClientToScreen(window, output);
+    };
+    move();
+    // Plasma puts the launcher back beside its panel when its size changes.
+    if (window.appletPopup) window.outputChanged.connect(move);
+});
+"""
+
+# KWin itself would use the nearest output. That can be the one behind the glasses view.
+CLEAR_OUTPUT = OUTPUT_KINDS + """
+const normal = workspace.screens.find(isNormal);
+for (const window of normal ? workspace.windowList() : []) {
+    if (window.normalWindow && window.output && window.output.name === target.output) {
+        workspace.sendClientToScreen(window, normal);
+    }
+}
+send(true);
+"""
+
+FOCUS = OUTPUT_KINDS + """
+const scene = findScene();
 const active = workspace.activeWindow;
 const result = {resume: active && isVirtual(active.output) ? String(active.internalId) : "", dx: 0, dy: 0};
 let area = null;
 if (target.side === "desktop") {
     // The topmost window is the one that was used last.
     const next = [...workspace.stackingOrder].reverse().find(window =>
-        window.normalWindow && !window.minimized && onDesktop(window.output)
+        window !== scene && window.normalWindow && !window.minimized && isNormal(window.output)
         && (window.onAllDesktops || window.desktops.includes(workspace.currentDesktop)));
-    const screen = workspace.screens.find(onDesktop);
+    const screen = workspace.screens.find(isNormal);
     area = next ? next.frameGeometry : screen ? screen.geometry : null;
     workspace.activeWindow = next || null;
 } else if (scene) {
     const app = workspace.windowList().find(window =>
         String(window.internalId) === target.resume && isVirtual(window.output));
     area = scene.frameGeometry;
+    // Desktop windows can lie over the view if both are on the same screen.
+    workspace.raiseWindow(scene);
     workspace.activeWindow = app || scene;
 }
 const pointer = workspace.cursorPos;
@@ -114,15 +134,11 @@ if (area && !(pointer.x >= area.x && pointer.x < area.x + area.width
 send(result);
 """
 
-SINGLE_WINDOW = "This app can only have one window. Open it again and choose that window."
-
-
 class Workspace:
     def __init__(self, portal, directory):
         self.portal = portal
         self.gio, self.glib, self.bus = portal.gio, portal.glib, portal.bus
         self.directory = directory
-        self.taken = None
 
     def call(self, path, interface, method, parameters=None, result=None, service=SERVICE):
         reply_type = self.glib.VariantType.new(result) if result else None
@@ -177,12 +193,16 @@ class Workspace:
                            f'"{CALLBACK}", "Report", JSON.stringify(value));\n')
                 file.write("const target = " + json.dumps(target) + ";\n")
                 file.write(script)
+            # One with this name can be left from a run that did not end normally.
+            self.call("/Scripting", SCRIPTING, "unloadScript", variant("(s)", (name,)), "(b)")
             script_id, = self.call("/Scripting", SCRIPTING, "loadScript",
                                    variant("(ss)", (str(path), name)), "(i)").unpack()
             if script_id < 0:
-                raise RuntimeError("KWin could not load RayLiminal's window-placement script.")
+                raise RuntimeError("KWin could not load RayLiminal's window script.")
             loaded = True
-            self.call(f"/Scripting/Script{script_id}", "org.kde.kwin.Script", "run")
+            # KWin numbers a script by how many are loaded, so two can get the same number, and running
+            # it by number then reaches the wrong one. This runs every script that does not run yet.
+            self.call("/Scripting", SCRIPTING, "start")
         except BaseException:
             stop()
             raise
@@ -204,8 +224,6 @@ class Workspace:
             return self.glib.SOURCE_CONTINUE
 
         name = "rayliminal-" + uuid.uuid4().hex if on_event is None else "rayliminal-pointer-release"
-        if on_event is not None:
-            self.call("/Scripting", SCRIPTING, "unloadScript", self.glib.Variant("(s)", (name,)), "(b)")
         stop = self.start(script, target, receive, name)
         timeout = None
         try:
@@ -216,7 +234,7 @@ class Workspace:
             if on_event is not None:
                 return None
             if not received:
-                raise RuntimeError("KWin did not finish the window-placement request.")
+                raise RuntimeError("KWin did not finish the window request.")
             return received[0]
         finally:
             self.portal.waiter = None
@@ -244,14 +262,22 @@ class Workspace:
         except (OSError, subprocess.SubprocessError):
             pass  # The window then takes the shape of the turned monitor.
 
-    def snapshot(self):
-        return self.run(SNAPSHOT)
+    def forget_old_shortcut(self):
+        """Older versions wanted Meta+Shift+Escape, which KWin 6.6 has itself, so the entry in KDE has no key."""
+        try:
+            self.call("/kglobalaccel", "org.kde.KGlobalAccel", "unregister",
+                      self.glib.Variant("(ss)", ("kwin", "RayLiminalReleasePointer")), "(b)",
+                      service="org.kde.kglobalaccel")
+        except self.glib.Error:
+            pass
+
+    def outputs(self):
+        return self.run(OUTPUTS)
 
     def new_output(self, previous):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and not self.portal.cancelled and not self.portal.closed:
-            current = self.snapshot()
-            added = [name for name in current["outputs"]
+            added = [name for name in self.outputs()
                      if name.startswith(VIRTUAL_PREFIX) and name not in previous]
             if len(added) == 1:
                 return added[0]
@@ -260,87 +286,12 @@ class Workspace:
             time.sleep(0.15)
         raise RuntimeError("RayLiminal could not identify the new Plasma virtual monitor.")
 
-    def place(self, application, output):
-        desktop_id = Path(application.get_filename()).stem
-        startup_class = application.get_startup_wm_class()
-        binary = Path(application.get_executable()).name
-        class_ids = {desktop_id.casefold(), desktop_id.rsplit(".", 1)[-1].casefold()}
-        if startup_class:
-            class_ids.add(startup_class.casefold())
-        if binary not in {"env", "flatpak", "snap", "sh", "bash"}:
-            class_ids.add(binary.casefold())
-        snapshot = self.snapshot()
-        previous_ids = {window["id"] for window in snapshot["windows"]}
-        choices = matching_windows(snapshot, desktop_id, class_ids, output)
-        new_window = next((action for action in application.list_actions()
-                           if action.casefold().replace("-", "") == "newwindow"), None)
-        # Never take over a window that is already open without asking.
-        single = any(application.get_boolean(key) for key in ("SingleMainWindow", "X-GNOME-SingleWindow"))
-        window = self.choose_window(choices, allow_new=not single) if choices else None
-        chosen = window if window != "new" else None
-        requested_new = window == "new" or (not choices and bool(matching_windows(
-            snapshot, desktop_id, class_ids, output, include_assigned=True)))
-        if requested_new and single:
-            raise RuntimeError(SINGLE_WINDOW)
-        if window is None or requested_new:
-            if requested_new and new_window:
-                application.launch_action(new_window, None)
-            elif requested_new and binary in {"dolphin", "firefox", "firefox-esr"}:
-                self.gio.Subprocess.new([application.get_executable(), "--new-window"],
-                                        self.gio.SubprocessFlags.NONE)
-            elif not application.launch([], None):
-                raise RuntimeError("The desktop could not launch the selected app.")
-            window = None
-            deadline = time.monotonic() + 12
-            while time.monotonic() < deadline and not self.portal.cancelled and not self.portal.closed:
-                time.sleep(0.25)
-                choices = matching_windows(self.snapshot(), desktop_id, class_ids, output)
-                if requested_new:
-                    choices = [candidate for candidate in choices if candidate["id"] not in previous_ids]
-                if choices:
-                    window = choices[0]
-                    break
-            if requested_new and window is None:
-                raise RuntimeError(SINGLE_WINDOW)
-        if window is None:
-            raise RuntimeError("RayLiminal could not match the app's window. If it opened on the desktop, it is still running there.")
-        if self.taken and self.taken["id"] != window["id"]:
-            self.give_back()
-        before = self.run(MOVE, {"id": window["id"], "output": output})
-        if not before:
-            raise RuntimeError("The app window or its virtual monitor closed before it could be moved.")
-        if chosen and before["output"] != output:
-            self.taken = before
-
-    def give_back(self):
-        """Return a window the user chose to the place and size it had."""
-        if self.taken:
-            taken, self.taken = self.taken, None
-            try:
-                self.run(GIVE_BACK, taken)
-            except (RuntimeError, self.glib.Error):
-                pass  # The window stays open. KWin moves it when the virtual monitor closes.
-
-    def choose_window(self, windows, allow_new=False):
-        labels = [window["title"] or window["appClass"] for window in windows]
-        counts = Counter(labels)
-        duplicates = Counter()
-        entries = []
-        for window, label in zip(windows, labels):
-            if counts[label] > 1:
-                duplicates[label] += 1
-                label = f"{label} · {duplicates[label]}"
-            entries.append({"id": window["id"], "label": label})
-        if allow_new:
-            entries.append({"id": "new", "label": "Open new window", "translate": True})
-        answer = self.ask(entries, "This app is already open. Choose a window." if allow_new
-                          else "This app has only one window. Choose it to move it here.")
-        if allow_new and answer == "new":
-            return "new"
-        for window in windows:
-            if answer == window["id"]:
-                return window
-        raise RuntimeError("Window selection cancelled.")
+    def clear(self, output, parent):
+        """Bring the windows on our output to a normal screen before the output goes away."""
+        try:
+            self.run(CLEAR_OUTPUT, {"output": output, "pid": parent})
+        except (RuntimeError, self.glib.Error):
+            pass  # KWin then moves them itself.
 
     def confirm(self, notice):
         return self.ask([{"id": "continue", "label": "Continue", "translate": True}], notice) == "continue"
@@ -368,28 +319,3 @@ class Workspace:
             return None
         finally:
             choices.unlink(missing_ok=True)
-
-
-def matching_windows(snapshot, desktop_id, class_ids, output, include_assigned=False):
-    desktop_id = desktop_id.casefold()
-    matches = []
-    for window in reversed(snapshot["windows"]):
-        # A window already assigned to another panel belongs to that panel.
-        if not include_assigned and window["output"].startswith(VIRTUAL_PREFIX) and window["output"] != output:
-            continue
-        desktop = Path(window["desktop"]).name.casefold()
-        if desktop.endswith(".desktop"):
-            desktop = desktop[:-8]
-        if desktop == desktop_id:
-            match = 4
-        elif window["appClass"].casefold() in class_ids:
-            match = 2
-        else:
-            continue
-        matches.append((match, window["id"] == snapshot["active"], window))
-    if not matches:
-        return []
-    # Prefer the desktop file match. Include every equally strong match.
-    best = max(match for match, _, _ in matches)
-    return [window for match, _, window in sorted(matches, key=lambda item: item[:2], reverse=True)
-            if match == best]

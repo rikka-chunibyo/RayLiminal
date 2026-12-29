@@ -52,6 +52,31 @@ func run() -> void:
 	quit(0 if failures.is_empty() else 1)
 
 
+func neighbour_home(space: Workspace) -> Transform3D:
+	var other := Workspace.new()
+	root.add_child(other)
+	other.add_panel()
+	other.add_panel()
+	other.set_spacing(space.spacing)
+	var home := other.panels[1].transform
+	other.free()
+	return home
+
+
+## The angle of the top edge of a window in the picture, and the distance of the title bar from that edge.
+func edge(space: Workspace, toolbar: Control, index: int) -> Vector2:
+	var half := space.panel_size(index) / 2.0
+	var ends: Array = [-half.x, half.x].map(func(x: float) -> Vector2:
+		return space.camera.unproject_position(space.panels[index].to_global(Vector3(x, half.y, 0))))
+	var bar: Dictionary = toolbar.title_bars.filter(func(entry: Dictionary) -> bool: return entry["index"] == index)[0]
+	var title: Rect2 = bar["title"]
+	var gap := 0.0
+	for side in 2:
+		var corner: Vector2 = bar["frame"] * Vector2(title.position.x if side == 0 else title.end.x, 0)
+		gap = maxf(gap, corner.distance_to(ends[side]))
+	return Vector2(absf(rad_to_deg((ends[1] - ends[0]).angle())), gap)
+
+
 func check_motion() -> void:
 	var space := Workspace.new()
 	root.add_child(space)
@@ -69,7 +94,7 @@ func check_motion() -> void:
 	for frame in 120:
 		look(space, 3.0 * sin(frame * 0.4), 2.0 * sin(frame * 0.7))
 		tick(space)
-	check("small movements leave it still", space.panels[0].transform.is_equal_approx(resting))
+	check("small movements leave it still", space.panels[0].position.is_equal_approx(resting.origin))
 
 	look(space, 70.0, 12.0)
 	var start := tick(space)
@@ -102,11 +127,26 @@ func check_motion() -> void:
 	space.follow(1)
 	check("another window takes over smoothly", tick(space) < 2.0 and space.followed() == 1)
 	settle(space)
-	check("the first one is back in its place", space.glides.size() == 1 and is_equal_approx(space.panels[0].position.length(), 2.05))
+	check("only the new one still moves", space.glides.size() == 1)
+	look(space, 120.0, 20.0)
+	settle(space, 0.1)
+	var left := space.panels[1].transform
+	var size_seen := space.panels[1].scale.x / space.panels[1].position.length()
 	space.follow(-1)
-	check("no jump when switched off", tick(space) < 2.0)
+	check("no jump when switched off", space.panels[1].position.is_equal_approx(left.origin)
+		and space.panels[1].basis.is_equal_approx(left.basis))
+	var largest := settle(space)
+	check("it stays where it was seen", largest < 0.01 and space.panels[1].position.is_equal_approx(left.origin)
+		and is_equal_approx(space.panels[1].scale.x / space.panels[1].position.length(), size_seen))
+	check("upright, and nothing left over", space.glides.is_empty() and absf(space.panels[1].basis.x.y) < 0.001)
+	var place := space.layouts[1].duplicate()
+	space.follow(1)
 	settle(space)
-	check("nothing left over", space.glides.is_empty())
+	space.follow(-1)
+	check("it does not come closer each time", is_equal_approx(space.layouts[1][2], place[2]) and is_equal_approx(space.layouts[1][3], place[3]))
+	settle(space)
+	space.reset_layout()
+	check("reset brings it home", space.panels[1].transform.is_equal_approx(neighbour_home(space)))
 	space.follow(2)
 	space.remove_panel(2)
 	space.update_follow(space.camera.global_basis, STEP)
@@ -148,18 +188,42 @@ func check_app() -> void:
 	main.scene.add_child(toolbar)
 	await process_frame
 	await process_frame
-	var button: Rect2 = toolbar.title_bars.filter(func(bar: Dictionary) -> bool: return bar["index"] == 1)[0]["follow"]
+	var bar: Dictionary = toolbar.title_bars.filter(func(entry: Dictionary) -> bool: return entry["index"] == 1)[0]
+	var button: Rect2 = bar["frame"] * (bar["follow"] as Rect2)
 	var bar_top := button.position.y
 	check("title bar and toolbar are free", bar_top >= 0.0 and toolbar.buttons[0].position.y > button.end.y
-		and toolbar.title_bars[0]["resize"].position.y < toolbar.buttons[0].position.y)
+		and (toolbar.title_bars[0]["frame"] * toolbar.title_bars[0]["resize"].position).y < toolbar.buttons[0].position.y)
 	check("nearest title bar is hit first", toolbar.title_bars[0]["index"] == 1)
 	var targets := LinuxDisplays.title_targets(toolbar.title_bars, toolbar.size)
 	check("desktop pointer stays on title bars", targets.size() == 2 * toolbar.title_bars.size()
 		and targets[0]["output"] == "" and targets[0]["corners"][0][0] < targets[0]["corners"][1][0])
+	# Pan sideways and up at once. The window lags behind, beside the middle, but stays upright.
+	var worst := Vector2.ZERO
+	var farthest := 0.0
+	for frame in 90:
+		look(space, minf(frame, 45) * 1.0, minf(frame, 45) * 0.5)
+		tick(space)
+		await process_frame
+		worst = worst.max(edge(space, toolbar, 1))
+		farthest = maxf(farthest, absf(seen(space, 1).x))
+	check("upright while it glides", farthest > 5.0 and worst.x < 0.5)
+	check("title bar on the edge", worst.y < 1.0)
+	space.set_layout(0, PackedFloat32Array([45.0, 20.0, 0.9, 0.35, 20.0, 15.0, 25.0]))
+	await process_frame
+	await process_frame
+	var tilted := edge(space, toolbar, 0)
+	check("title bar on a tilted edge", tilted.x > 5.0 and tilted.y < 1.0)
+	bar = toolbar.title_bars.filter(func(entry: Dictionary) -> bool: return entry["index"] == 0)[0]
+	toolbar.set_cursor(bar["frame"] * (bar["maximize"] as Rect2).get_center())
+	check("buttons on a tilted edge", toolbar.hint() == "Maximize or restore")
+	bar = toolbar.title_bars.filter(func(entry: Dictionary) -> bool: return entry["index"] == 1)[0]
+	button = bar["frame"] * (bar["follow"] as Rect2)
 	toolbar.set_cursor(button.get_center())
 	toolbar.click(MOUSE_BUTTON_LEFT, true)
 	check("title bar switches it off", space.followed() == -1)
 	settle(space)
+	check("its new place is in view and saved", seen(space, 1).length() < 12.0 and not main.save_timer.is_stopped()
+		and main.workspace.layouts[1][0] > 0.0)
 	main.selected = 0
 	toolbar.fire_action(6)
 	check("offered in window tools", toolbar.entries[0]["id"] == "follow")

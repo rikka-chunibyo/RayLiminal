@@ -26,8 +26,6 @@ var first_app := 0
 var highlighted := 0
 var search := ""
 var apps: Array = []
-var shares: Array = []
-var share_buttons: Array[Rect2] = []
 var icons: Dictionary[String, Texture2D] = {}
 var buttons: Array[Rect2] = []
 var title_bars: Array[Dictionary] = []
@@ -227,29 +225,25 @@ func click(button: int, pressed: bool) -> void:
 				if app_rows[i].has_point(cursor):
 					activate(first_app + i)
 					return
-			for i in range(share_buttons.size()):
-				if share_buttons[i].has_point(cursor):
-					_open_app(shares[i])
-					return
 		queue_redraw()
 		return
 	if button == MOUSE_BUTTON_LEFT:
 		for chrome in title_bars:
 			var index: int = chrome["index"]
-			if (chrome["close"] as Rect2).has_point(cursor):
+			if _over(chrome, "close"):
 				adapter.workspace_action.emit("delete", index)
 				return
-			if (chrome["follow"] as Rect2).has_point(cursor):
+			if _over(chrome, "follow"):
 				adapter.workspace_action.emit("follow", index)
 				return
-			if (chrome["turn"] as Rect2).has_point(cursor):
+			if _over(chrome, "turn"):
 				adapter.workspace_action.emit("turn", index)
 				return
-			if (chrome["maximize"] as Rect2).has_point(cursor):
+			if _over(chrome, "maximize"):
 				adapter.workspace_action.emit("maximize", index)
 				return
-			var resize := (chrome["resize"] as Rect2).has_point(cursor)
-			if resize or (chrome["title"] as Rect2).has_point(cursor):
+			var resize := _over(chrome, "resize")
+			if resize or _over(chrome, "title"):
 				adapter.workspace_action.emit("select", index)
 				captured_id = adapter.panel_ids[index]
 				dragging = button
@@ -339,20 +333,26 @@ func activate(index := -1) -> void:
 	var id: String = entry["id"]
 	if not window_choice.is_empty():
 		_select_window(id)
-	elif not showing_tools:
+	elif not showing_tools or entry.get("share", false):
 		_open_app(entry)
 	else:
 		close_menu()
-		if id == "keyboard":
-			keyboard_visible = not keyboard_visible
-		else:
-			var value: int = adapter.panel_ids.find(adapter.panel_index.call())
-			adapter.workspace_action.emit(id, entry.get("value", value))
+		var panel: int = adapter.panel_index.call()
+		match id:
+			"keyboard": keyboard_visible = not keyboard_visible
+			"open_app": _open_launcher()
+			"switch_app": adapter.switch_app(panel)
+			_: adapter.workspace_action.emit(id, entry.get("value", adapter.panel_ids.find(panel)))
 
 
 func _open_app(entry: Dictionary) -> void:
 	close_menu()
-	adapter.open_app_requested.emit(str(entry["id"]), str(entry["label"]))
+	var id := str(entry["id"])
+	var panel: int = adapter.panel_index.call()
+	if adapter.needs_launcher(panel) and not id.begins_with("rayliminal:"):
+		adapter.open_on_screen(panel, id)
+	else:
+		adapter.open_app_requested.emit(id, str(entry["label"]))
 	show_status_until = Time.get_ticks_msec() + 12000
 
 
@@ -442,7 +442,11 @@ func fire_action(index: int) -> void:
 			cancel_drag()
 			var opening := not is_launching()
 			close_menu()
-			if opening:
+			if adapter.adds_screens():
+				_open_app({"id": adapter.SCREEN, "label": ""})
+				if adapter.needs_launcher(adapter.panel_index.call()):
+					_open_launcher()
+			elif opening:
 				_open_launcher()
 		3:
 			cancel_drag()
@@ -468,21 +472,21 @@ func fire_action(index: int) -> void:
 				{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
 				{"id": "reset", "label": tr("Reset layout")},
 			]
+			entries.append_array(adapter.share_entries())
 			if selected >= 0:
 				entries.push_front({"id": "follow", "label": _follow_label(selected)})
 			if adapter.can_turn_window(id):
 				entries.push_front({"id": "turn", "label": _turn_label(selected)})
-			if adapter.can_switch_window(id):
-				entries.push_front({"id": "switch_window", "label": tr("Choose another window")})
+			if adapter.needs_launcher(id):
+				entries.push_front({"id": "switch_app", "label": tr("Switch app")})
+				entries.push_front({"id": "open_app", "label": tr("Open app")})
 			if vr_controls:
 				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
 	queue_redraw()
 
 
 func _open_launcher() -> void:
-	var all: Array = adapter.app_entries()
-	shares = all.filter(func(entry: Dictionary) -> bool: return entry.get("share", false))
-	apps = all.filter(func(entry: Dictionary) -> bool: return not entry.get("share", false))
+	apps = adapter.app_entries()
 	show_apps = true
 	keyboard_visible = keyboard_visible or vr_controls
 	set_search("")
@@ -532,9 +536,8 @@ func _button_at() -> int:
 
 func _rows() -> int:
 	if is_launching():
-		var other := SEARCH_ROW + (0.0 if shares.is_empty() else APP_ROW) + 20
-		return clampi(int((_menu_bottom() - other) / APP_ROW), 1, 7)
-	return clampi(int((_menu_bottom() - 32) / 36), 1, 7)
+		return clampi(int((_menu_bottom() - SEARCH_ROW - 20) / APP_ROW), 1, 7)
+	return clampi(int((_menu_bottom() - 32) / 36), 1, 12)
 
 
 func _menu_bottom() -> float:
@@ -548,7 +551,6 @@ func _key_size() -> float:
 func _draw() -> void:
 	buttons.clear()
 	app_rows.clear()
-	share_buttons.clear()
 	title_bars.clear()
 	keyboard_keys.clear()
 	if size.x < 1 or size.y < 1:
@@ -567,7 +569,7 @@ func _draw() -> void:
 		var chosen := i == (1 if arranging else 0) or (show_apps and i == (6 if showing_tools else 2))
 		var hover := rect.has_point(cursor) and started
 		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
-		var label: String = tr(_close_label() if i == 3 else BUTTONS[i])
+		var label: String = tr(_close_label() if i == 3 else "Add screen" if i == 2 and adapter.adds_screens() else BUTTONS[i])
 		draw_string(font, rect.position + Vector2(0, 24), label, HORIZONTAL_ALIGNMENT_CENTER,
 			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else TEXT)
 	if is_launching():
@@ -613,17 +615,7 @@ func _draw_launcher(font: Font) -> void:
 	var count := mini(_rows(), entries.size() - first_app)
 	var width := minf(size.x - 20, 640)
 	var left := (size.x - width) / 2.0
-	var bottom := _menu_bottom()
-	if not shares.is_empty():
-		bottom -= APP_ROW
-		var cell := (width - 8 * (shares.size() - 1)) / shares.size()
-		for i in range(shares.size()):
-			var button := Rect2(left + i * (cell + 8), bottom + 8, cell, APP_ROW - 8)
-			share_buttons.append(button)
-			draw_rect(button, INK.lightened(0.25) if button.has_point(cursor) else INK)
-			draw_string(font, button.position + Vector2(8, 26), shares[i]["label"],
-				HORIZONTAL_ALIGNMENT_CENTER, cell - 16, 16, QUIET)
-	var top := bottom - maxi(1, count) * APP_ROW
+	var top := _menu_bottom() - maxi(1, count) * APP_ROW
 	var field := Rect2(left, top - SEARCH_ROW, width, SEARCH_ROW)
 	draw_rect(field, INK)
 	draw_line(field.position + Vector2(0, SEARCH_ROW - 1), field.end - Vector2(0, 1), MINT, 2)
@@ -695,21 +687,24 @@ func _draw_titles(font: Font) -> void:
 		var left := camera.unproject_position(top_left)
 		var right := camera.unproject_position(top_right)
 		var corner := camera.unproject_position(bottom_right)
-		var width := right.x - left.x
+		var width := left.distance_to(right)
 		if width < 90:
 			continue
-		var title := Rect2(left.x, minf(left.y, right.y) - 26, width, 24)
+		# Everything on the title bar is measured along the top edge of the window.
+		var frame := Transform2D((right - left).angle(), left)
+		var title := Rect2(0, -26, width, 24)
 		var close := Rect2(title.end.x - 25, title.position.y, 25, title.size.y)
 		var maximize := Rect2(close.position.x - 25, title.position.y, 25, title.size.y)
 		var follow := Rect2(maximize.position.x - 25, title.position.y, 25, title.size.y)
 		var turn := Rect2()
 		if width >= 115 and adapter.can_turn_window(adapter.panel_ids[i]):
 			turn = Rect2(follow.position.x - 25, title.position.y, 25, title.size.y)
-		var resize := Rect2(corner + Vector2(2, 2), Vector2(18, 18))
-		if _covered(title.get_center(), i, depths) or _covered(close.get_center(), i, depths):
+		var resize := Rect2(corner * frame + Vector2(2, 2), Vector2(18, 18))
+		if _covered(frame * title.get_center(), i, depths) or _covered(frame * close.get_center(), i, depths):
 			continue
-		title_bars.push_front({"title": title, "close": close, "maximize": maximize, "follow": follow, "turn": turn, "resize": resize, "index": i,
+		title_bars.push_front({"frame": frame, "title": title, "close": close, "maximize": maximize, "follow": follow, "turn": turn, "resize": resize, "index": i,
 			"depth": depths[i]})
+		draw_set_transform_matrix(frame)
 		draw_rect(title, INK)
 		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
 			HORIZONTAL_ALIGNMENT_LEFT, width - 85 - turn.size.x, 14, TEXT)
@@ -724,25 +719,30 @@ func _draw_titles(font: Font) -> void:
 		draw_string(font, close.position + Vector2(6, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT)
 		draw_rect(resize, INK)
 		draw_line(resize.end - Vector2(13, 3), resize.end - Vector2(3, 13), MINT, 2)
+	draw_set_transform_matrix(Transform2D.IDENTITY)
 
 
 ## The name of the title bar button under the pointer.
 func hint() -> String:
 	for bar in title_bars:
 		var index: int = bar["index"]
-		if (bar["close"] as Rect2).has_point(cursor):
+		if _over(bar, "close"):
 			return tr(adapter.close_label(adapter.panel_ids[index]))
-		if (bar["maximize"] as Rect2).has_point(cursor):
+		if _over(bar, "maximize"):
 			return tr("Maximize or restore")
-		if (bar["follow"] as Rect2).has_point(cursor):
+		if _over(bar, "follow"):
 			return _follow_label(index)
-		if (bar["turn"] as Rect2).has_point(cursor):
+		if _over(bar, "turn"):
 			return _turn_label(index)
-		if (bar["resize"] as Rect2).has_point(cursor):
+		if _over(bar, "resize"):
 			return tr("Drag to resize")
-		if (bar["title"] as Rect2).has_point(cursor):
+		if _over(bar, "title"):
 			return ""
 	return ""
+
+
+func _over(bar: Dictionary, part: String) -> bool:
+	return (bar[part] as Rect2).has_point(cursor * (bar["frame"] as Transform2D))
 
 
 func _follow_label(index: int) -> String:

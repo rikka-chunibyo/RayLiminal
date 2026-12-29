@@ -2,7 +2,7 @@
 
 [简体中文](README.zh-CN.md)
 
-RayLiminal is a 3DoF workspace for apps, built with Godot 4.5. It also runs without glasses. Without tracking the view stays still. It is a separate project from the RayNeoPlus browser workbench.
+RayLiminal is a 3DoF workspace for screens and apps, built with Godot 4.5. It also runs without glasses. Without tracking the view stays still. It is a separate project from the RayNeoPlus browser workbench.
 
 <img width="1920" height="1080" alt="image" src="https://github.com/user-attachments/assets/d48eb02f-23d7-43e8-bfa8-bea88d40b5a1" />
 
@@ -14,19 +14,23 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-Choose a display and select **Present 3D scene**. Open an app from the workspace toolbar to create its window. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language.
+Choose a display and select **Present 3D scene**. Add a screen from the workspace toolbar, or open an app on Android. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language.
 
 ## Android external display
 
 Connect the glasses or monitor and select it under **Displays**. For installed apps, connect to your running Shizuku service in the same settings dialog. Open apps from the glasses toolbar. The phone’s **Trackpad** sends mouse and keyboard input to that toolbar and the selected app.
 
-## Linux app panels
+## Linux screens
 
 Open **Displays** in RayLiminal. If **Install Linux support** appears, click it and approve the system package prompt. Select the glasses or external display and click **Present 3D scene**.
 
-In the glasses toolbar, choose **Open app**. On Plasma Wayland, RayLiminal creates and manages a virtual monitor inside your desktop session. If the app is already open, RayLiminal asks which of its windows to use, or opens a new one. To change that later, use **Window tools → Choose another window** in the glasses. Firefox keeps its live tabs and sign-ins. With the **RayLiminal Spatial Pointer** KWin effect enabled, move the mouse between panels and the toolbar as you would on a regular desktop. Click a panel to focus the app, then type, scroll, or drag. Closing a panel removes its virtual monitor and leaves the app running. KDE asks once for pointer and keyboard permission. The glasses toolbar tells you before the question opens on your desktop. Allow it and leave the checkbox selected. RayLiminal then reuses that permission after restarts. KDE keeps one permission per way of starting RayLiminal, so it asks again if you switch from the app menu to a terminal.
+In the glasses toolbar, choose **Add screen**. It appears as an empty window that works like a monitor. Add as many as you need. **Remove screen** or the x in the title bar takes one away.
 
-Other supported Linux sessions launch apps on a private X11 display. **Attach desktop window** mirrors an existing window when supported by the system's ScreenCast portal. Input for mirrored windows stays with the desktop.
+**On Plasma Wayland** a screen is a virtual monitor of your desktop session. Move the mouse onto it and open apps with KDE's own launcher, or move windows there as you would between real monitors. The launcher and new windows open on the screen you are using. If you remove a screen, its windows go back to your desktop and the apps keep running. Moving the mouse between screens and the toolbar needs the **RayLiminal Spatial Pointer** KWin effect. KDE asks once for pointer and keyboard permission. The glasses toolbar tells you before the question opens on your desktop. Allow it and leave the checkbox selected. RayLiminal then reuses that permission after restarts. KDE keeps one permission per way of starting RayLiminal, so it asks again if you switch from the app menu to a terminal. On Plasma 6.6 it also asks once for the second screen, once for the third and so on, because KDE can only tell the screens apart if each has its own app name. For that, RayLiminal puts small hidden files such as `RayLiminal2.desktop` in `~/.local/share/applications`.
+
+**On other desktops** a screen is a private X11 display with its own small window manager. RayLiminal's launcher opens the apps on it, because the desktop's launcher cannot reach it. The launcher opens with each new screen. Later, use **Window tools → Open app** to put another app on the same screen and **Window tools → Switch app** to go through its apps. Windows already open on your desktop cannot move there, and the apps on a screen close when you remove it.
+
+**Window tools** also offers **Share entire monitor** and **Share desktop window** through the system portal. These are view-only.
 
 
 ### Plasma spatial pointer
@@ -44,10 +48,11 @@ The effect keeps a workspace cursor, maps its position into the projected panel 
 
 ## Controls in the glasses
 
-**Open app** in the glasses toolbar is a launcher. Type to search, use the arrow keys to move, and press Enter to open the marked app. Apps you used recently come first. If an app is already open on Plasma, RayLiminal asks whether to use one of its windows or open a new one. A window you choose fills the glasses window and goes back to its old place when you release it. **Release app** leaves the app running on your desktop. Window title bars let you select, move, maximize, restore, or close a window. Drag the lower-right handle to resize. The round button in the title bar, or **Window tools → Follow my head**, keeps one window in view. It rests while you look around it and glides after you when you turn further. Drag it to choose its spot in view. Turn it off the same way and it returns to its place. On Plasma, app windows also have a button beside it that turns them to portrait and back. The app then lays itself out for the tall window. Workspaces remember this. The desktop manager handles display selection, capture quality, setup, tracking, and language. App capture defaults to **1920 × 1080 at 60 FPS**. You can also choose 20, 30 or 120 FPS. Plasma runs its virtual monitors at 60 Hz, so app windows there stay at 60. A shared monitor or window can reach 120. On Android, 120 needs Android 14 and a phone screen running at 120 Hz. Resolution and frame-rate changes apply to new windows. Linux also offers **Share entire monitor** and **Share desktop window** through the system portal. These mirrored sources are view-only. A saved external output can reopen when it reconnects. Workspace profiles save app assignments and window transforms. Only these two entries open the system sharing dialog.
+RayLiminal's launcher is **Open app** in the toolbar on Android, and in **Window tools** on Linux desktops other than Plasma. Type to search, use the arrow keys to move, and press Enter to open the marked app. Apps you used recently come first. Window title bars let you select, move, maximize, restore, or close a window. Drag the lower-right handle to resize. The round button in the title bar, or **Window tools → Follow my head**, keeps one window in view. It rests while you look around it and glides after you when you turn further. Drag it to choose its spot in view. Turn it off the same way and it stays where you see it. On Plasma, screens also have a button beside it that turns them to portrait and back. The apps on them then lay themselves out for the tall screen. Workspaces remember this. The desktop manager handles display selection, capture quality, setup, tracking, and language. Capture defaults to **1920 × 1080 at 60 FPS**. You can also choose 20, 30 or 120 FPS. Plasma runs its virtual monitors at 60 Hz, so screens there stay at 60. A shared monitor or window can reach 120. On Android, 120 needs Android 14 and a phone screen running at 120 Hz. Resolution and frame-rate changes apply to new windows. A saved external output can reopen when it reconnects. Workspace profiles save the windows and their places. Screens load empty. Workspaces from older versions get a screen for each app window.
 
-- On Linux, move the mouse onto the glasses output. In **App** mode, clicks, scrolling, and typing go to the focused app panel. In **Layout** mode, left-drag moves a panel, right-drag rotates it, the wheel resizes it, and Shift + wheel adjusts distance. F2 switches modes and F3 recenters.
-- On Plasma, **Meta+Shift+G** switches keyboard and mouse between the glasses and the desktop. All windows stay open. A bar in the glasses view shows when they are on the desktop, and a click into that view also brings them back. If no app window is open, move the mouse out of the glasses screen yourself. You can change the key in System Settings → Keyboard → Shortcuts, under KWin. **Meta+Shift+Escape** still closes all app windows in the glasses and leaves the apps running.
+- On Linux, move the mouse onto the glasses output. In **App** mode, clicks, scrolling, and typing go to the focused window. In **Layout** mode, left-drag moves a panel, right-drag rotates it, the wheel resizes it, and Shift + wheel adjusts distance. F2 switches modes and F3 recenters.
+- On Plasma, **Meta+Shift+G** switches keyboard and mouse between the glasses and the desktop. All windows stay open. A bar in the glasses view shows when they are on the desktop, and a click into that view also brings them back. If no screen is open, move the mouse out of the glasses screen yourself. You can change the key in System Settings → Keyboard → Shortcuts, under KWin. **Meta+Shift+Backspace** removes all screens and leaves the apps running.
+- On Linux, **Meta+Shift+X** closes the glasses view. Escape goes to the app on the screen. On Plasma you can change the shortcut in the same place as Meta+Shift+G. You can also close the view in the main window with **Displays → Stop output**.
 - On Android, tap **Trackpad** on the phone after starting external output. Swipe to move the cursor and tap to click. Two-finger swipes scroll in App mode and pinches resize panels in Layout mode. Hold one finger to drag. In Layout mode, tap with two fingers to start rotating the selected panel, then tap again to release it. Use the trackpad’s text field or Back button as needed. Android and Shizuku permission prompts use the phone screen.
 
 ## RayNeo GT / GT Max head tracking
@@ -95,7 +100,7 @@ RayNeo specifies [120 Hz in 2D and 60 Hz in 3D](https://www.rayneo.com/blogs/new
 
 `spatial/spatial_workspace.gd` owns the panel placement, perspective camera, and hit testing. It accepts textures and a quaternion in Godot coordinates. Rendering can respond to new head orientation while reusing the same panel textures. `ui/main.gd` supplies the head pose and panel sources. Godot presents the resulting image in the app's window.
 
-The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has independent X11 app panels. Linux, Android, and Windows use their native USB transports with shared pose processing. Desktop compositor-integrated virtual monitors, glasses controls and firmware features still need native integrations.
+The Godot renderer is shared across platforms. Android has a virtual display and external presentation bridge. Linux has virtual monitors on Plasma and private X11 displays elsewhere. Linux, Android, and Windows use their native USB transports with shared pose processing. Glasses controls and firmware features still need native integrations.
 
 ## Smoke test
 

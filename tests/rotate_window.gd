@@ -71,7 +71,7 @@ func check_app() -> void:
 	var bar: Dictionary = toolbar.title_bars.filter(func(entry: Dictionary) -> bool: return entry["index"] == 0)[0]
 	check("only where it works", bar["turn"].has_area() and toolbar.title_bars.all(func(entry: Dictionary) -> bool:
 		return entry["index"] == 0 or not entry["turn"].has_area()))
-	toolbar.set_cursor((bar["turn"] as Rect2).get_center())
+	toolbar.set_cursor(bar["frame"] * (bar["turn"] as Rect2).get_center())
 	toolbar.click(MOUSE_BUTTON_LEFT, true)
 	check("asks for portrait", displays.turned == [[main.panel_ids[0], true]] and not space.is_portrait(0))
 	main._toggle_zoom(0)
@@ -80,7 +80,7 @@ func check_app() -> void:
 	main._restore_zoom()
 	check("turns with its picture", space.is_portrait(0))
 	toolbar.fire_action(6)
-	check("offered in window tools", toolbar.entries[0] == {"id": "turn", "label": "Turn to landscape"})
+	check("offered in window tools", {"id": "turn", "label": "Turn to landscape"} in toolbar.entries)
 	main._save_layout()
 	saved.load(path)
 	check("saved", saved.get_value("sources", "0")["portrait"] == true)

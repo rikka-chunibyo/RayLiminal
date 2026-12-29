@@ -12,13 +12,15 @@ class FakeDisplays extends DisplayPanels:
 
 	func app_entries() -> Array:
 		return [
-			{"id": "share", "label": "Share desktop window", "share": true},
 			{"id": "org.kde.dolphin.desktop", "label": "Dolphin"},
 			{"id": "firefox.desktop", "label": "Firefox"},
 			{"id": "org.kde.konsole.desktop", "label": "Konsole"},
 			{"id": "off.desktop", "label": "LibreOffice Fire"},
 			{"id": "web.desktop", "label": "Web Firewall"},
 		]
+
+	func share_entries() -> Array:
+		return [{"id": "share", "label": "Share desktop window", "share": true}]
 
 	func recent_apps() -> Array:
 		return ["org.kde.konsole.desktop"]
@@ -60,8 +62,7 @@ func run() -> void:
 
 	var checks := {}
 	toolbar.fire_action(2)
-	checks["recent first, shares apart"] = (labels() == ["Konsole", "Dolphin", "Firefox", "LibreOffice Fire", "Web Firewall"]
-		and toolbar.shares.size() == 1)
+	checks["recent first"] = labels() == ["Konsole", "Dolphin", "Firefox", "LibreOffice Fire", "Web Firewall"]
 	type("fIRe")
 	checks["best match first"] = labels() == ["Firefox", "LibreOffice Fire", "Web Firewall"]
 	press(KEY_DOWN)
@@ -96,9 +97,10 @@ func run() -> void:
 	await process_frame
 	checks["list above the keyboard"] = toolbar.app_rows.all(func(row: Rect2) -> bool:
 		return toolbar.keyboard_keys.all(func(key: Dictionary) -> bool: return not row.intersects(key["rect"])))
-	toolbar.set_cursor(toolbar.share_buttons[0].get_center())
-	toolbar.click(MOUSE_BUTTON_LEFT, true)
-	checks["share button"] = opened[-1] == "share" and not toolbar.show_apps and not toolbar.keyboard_visible
+	press(KEY_ESCAPE)
+	toolbar.fire_action(6)
+	toolbar.activate(toolbar.entries.size() - 1)
+	checks["sharing is in window tools"] = opened[-1] == "share" and not toolbar.show_apps and not toolbar.keyboard_visible
 	checks["nothing leaked"] = displays.leaked == 1
 
 	displays.panel_ids = [7]

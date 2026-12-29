@@ -1,4 +1,4 @@
-"""Offline coverage of panel pacing, the saved KDE permission and window choice."""
+"""Offline coverage of panel pacing, the saved KDE permission and virtual monitors."""
 
 import ctypes
 import json
@@ -163,6 +163,16 @@ class PermissionTests(unittest.TestCase):
             portal.open()
         self.assertEqual(portal.dialogs, 0)
 
+    def test_each_extra_screen_has_its_own_permission(self):
+        first, second = self.saved(), self.saved()
+        first.owner, second.owner = "RayLiminal", "RayLiminal2"
+        first.save("one")
+        portal = FakePortal(second)
+        portal.notice = desktop_window.EXTRA_NOTICE
+        portal.open()
+        self.assertEqual((portal.dialogs, portal.notices), (1, [desktop_window.EXTRA_NOTICE]))
+        self.assertEqual((first.token(), second.token()), ("one", "next"))
+
     def test_old_portal_gets_no_persistence_options(self):
         portal = FakePortal(self.saved(), version=1)
         portal.open()
@@ -180,50 +190,135 @@ class PermissionTests(unittest.TestCase):
 
 
 class CaptureTests(unittest.TestCase):
-    def test_writes_the_newest_frame_to_the_requested_file(self):
-        size = (4, 2)
-        pixels = bytes(range(32))
-        portal = types.SimpleNamespace(cancelled=False, closed=False)
-        portal.open = lambda: (5, os.open(os.devnull, os.O_RDONLY))
-        portal.glib = types.SimpleNamespace(MainContext=types.SimpleNamespace(
+    size = (4, 2)
+    pixels = bytes(range(32))
+
+    def capture(self, folder, pulled, **options):
+        """Run the capture. pulled() is called for each frame it asks for and says if there is one."""
+        portal = types.SimpleNamespace(cancelled=False, closed=False, stream_size=None)
+        portal.open = lambda: 5
+        portal.remote = lambda: os.open(os.devnull, os.O_RDONLY)
+        portal.glib = types.SimpleNamespace(Error=FakeGLib.Error, MainContext=types.SimpleNamespace(
             default=lambda: types.SimpleNamespace(pending=lambda: False)))
-        buffer = types.SimpleNamespace(get_size=lambda: 32, extract_dup=lambda start, length: pixels)
+        buffer = types.SimpleNamespace(get_size=lambda: 32, extract_dup=lambda start, length: self.pixels)
 
-        class Sink:
-            pulls = 0
-
-            def emit(self, _signal, _timeout):
-                self.pulls += 1
-                portal.cancelled = self.pulls == 3
-                return types.SimpleNamespace(get_buffer=lambda: buffer, get_caps=lambda: caps_of(size))
+        def pull(_signal, _timeout):
+            if pulled(portal):
+                return types.SimpleNamespace(get_buffer=lambda: buffer, get_caps=lambda: caps_of(self.size))
+            return None
 
         def caps_of(shape):
             values = dict(zip(("width", "height"), shape))
             return types.SimpleNamespace(get_structure=lambda index: types.SimpleNamespace(get_value=values.get))
 
         probes, panel_caps = [], []
-        source = types.SimpleNamespace(get_static_pad=lambda name: types.SimpleNamespace(
+        source = types.SimpleNamespace(set_property=lambda name, value: None, get_static_pad=lambda name: types.SimpleNamespace(
             get_current_caps=lambda: caps_of((1080, 1920)), add_probe=lambda kind, call: probes.append(call)))
         panel = types.SimpleNamespace(set_property=lambda name, value: panel_caps.append(value))
-        elements = {"source": source, "panel": panel}
+        elements = {"source": source, "panel": panel, "frames": types.SimpleNamespace(emit=pull)}
         pipeline = types.SimpleNamespace(
-            set_state=lambda state: 1, get_by_name=lambda name: elements.get(name) or Sink(),
+            set_state=lambda state: 1, get_by_name=elements.get,
             get_bus=lambda: types.SimpleNamespace(pop_filtered=lambda events: None))
         gst = types.SimpleNamespace(
             parse_launch=lambda text: pipeline, MSECOND=1, State=types.SimpleNamespace(PLAYING=1, NULL=0),
             StateChangeReturn=types.SimpleNamespace(FAILURE=0),
             PadProbeType=types.SimpleNamespace(BUFFER=1), PadProbeReturn=types.SimpleNamespace(OK=1),
             Caps=types.SimpleNamespace(from_string=str), MessageType=types.SimpleNamespace(ERROR=1, EOS=2))
-        with tempfile.TemporaryDirectory() as folder:
-            target = Path(folder) / "panel-0.rgba"
-            desktop_window.capture(portal, gst, Path(folder), *size, fps=60, frame_path=target)
-            self.assertEqual(target.read_bytes(), desktop_window.FRAME_HEADER.pack(3, *size) + pixels)
-            self.assertEqual(json.loads((Path(folder) / "sizes.json").read_text()),
-                             {"stream": [1080, 1920], "monitor": None})
+        desktop_window.capture(portal, gst, folder, *self.size, frame_path=folder / "panel-0.rgba", **options)
         for _ in range(2):
             probes[0](types.SimpleNamespace(get_current_caps=lambda: caps_of((2, 1))), None)
+        return panel_caps
+
+    def test_writes_the_newest_frame_to_the_requested_file(self):
+        pulls = []
+
+        def pulled(portal):
+            pulls.append(True)
+            portal.cancelled = len(pulls) == 3
+            return True
+
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            panel_caps = self.capture(folder, pulled)
+            self.assertEqual((folder / "panel-0.rgba").read_bytes(),
+                             desktop_window.FRAME_HEADER.pack(3, *self.size, *self.size) + self.pixels)
+            self.assertEqual(json.loads((folder / "sizes.json").read_text()), {"stream": [1080, 1920], "monitor": None})
         self.assertEqual(len(panel_caps), 1)
         self.assertTrue(panel_caps[0].endswith("width=2,height=1"))
+
+    def test_a_picture_in_the_old_shape_is_not_shown_after_a_turn(self):
+        turned = []
+
+        class Workspace:
+            def __init__(self, _portal, directory):
+                self.directory = directory
+
+            confirm = None
+
+            def outputs(self):
+                return []
+
+            def new_output(self, _previous):
+                return "Virtual-virtual-xdp-kde-"
+
+            def watch_size(self, _output, resized):
+                self.report = resized
+                resized({"width": 1920, "height": 960, "scale": 1.0})
+                turned.append(self)
+                return lambda: None
+
+            def reset_output(self, _output, rotation="none"):
+                pass
+
+            def clear(self, output, parent):
+                turned.append((output, parent))
+
+        with tempfile.TemporaryDirectory() as name, patch.object(kwin_workspace, "Workspace", Workspace):
+            folder = Path(name)
+            seen = []
+
+            def pulled(portal):
+                header = folder / "panel-0.rgba"
+                seen.append(desktop_window.FRAME_HEADER.unpack(header.read_bytes()[:20]) if header.exists() else None)
+                step = len(seen)
+                if step == 3:
+                    (folder / "turn.json").write_text('{"portrait": true}')
+                elif step == 6:
+                    turned[0].report({"width": 960, "height": 1920, "scale": 1.0})
+                portal.cancelled = step == 10
+                # The first picture, one while turning, one in the old shape and one in the new shape.
+                self.size = (2, 4) if step == 8 else (4, 2)
+                return step in (1, 5, 7, 8)
+
+            self.capture(folder, pulled, screen=True, parent=42)
+        before, after = (1, 4, 2, 1920, 960), (2, 2, 4, 960, 1920)
+        self.assertEqual(turned[1:], [("Virtual-virtual-xdp-kde-", 42)])
+        self.assertEqual(seen, [None, *[before] * 7, *[after] * 2])
+
+
+class StreamTests(unittest.TestCase):
+    def test_connects_again_until_the_picture_fits_the_monitor(self):
+        connections = []
+        monitor = types.SimpleNamespace(pixels=(1920, 1080), requested=(1920, 1080), turning=None)
+        with patch.object(desktop_window.Stream, "connect", lambda stream: connections.append(monitor.pixels) or
+                          stream.__dict__.update(pixels=monitor.pixels, fits=False, started=0)):
+            stream = desktop_window.Stream(None, None, 5, 1920, 1080, monitor)
+            self.assertTrue(stream.accept((1280, 720)))
+            stream.check()
+            self.assertEqual(len(connections), 1)
+            monitor.turning = 9
+            stream.check()
+            self.assertEqual(len(connections), 1)
+            monitor.turning, monitor.pixels = None, (1080, 1920)
+            stream.check()
+            self.assertEqual(connections[1:], [(1080, 1920)])
+            # A picture from before the turn is not shown. If nothing better comes, it is.
+            shown = []
+            for _ in range(6):
+                shown.append(stream.accept((1920, 1080)))
+                stream.check()
+            self.assertEqual((shown, len(connections)), ([False] * 4 + [True] * 2, 6))
+            self.assertTrue(stream.accept((1080, 1920)))
 
 
 class MonitorShapeTests(unittest.TestCase):
@@ -275,16 +370,15 @@ class MonitorShapeTests(unittest.TestCase):
 
     def test_a_change_while_running_changes_the_stream(self):
         monitor, workspace, portal = self.monitor((1920, 1080), 1920, 1080)
-        asked = []
-        monitor.source = asked.append
         workspace.resized({"width": 720, "height": 1280, "scale": 1.5})
+        self.assertEqual(monitor.requested, (1080, 1920))
         workspace.resized({"width": 1280, "height": 720, "scale": 1.5})
-        self.assertEqual(asked, [(1080, 1920), (1920, 1080)])
+        self.assertEqual(monitor.requested, (1920, 1080))
         self.assertEqual(portal.stream_size, (1280, 720))
 
     def test_a_window_turns_to_portrait_and_back(self):
         monitor, workspace, portal = self.monitor((1280, 720), 1920, 1080)
-        portal.report, monitor.source = self.fail, lambda size: None
+        portal.report = self.fail
         for portrait, rotation, size in ((True, "right", (720, 1280)), (False, "none", (1280, 720)), (True, "right", (720, 1280))):
             monitor.turn(portrait)
             self.assertEqual(workspace.rotation, rotation)
@@ -306,7 +400,7 @@ class MonitorShapeTests(unittest.TestCase):
         monitor.turning = 1
         monitor.check_turn()
         monitor.check_turn()
-        self.assertEqual((messages, monitor.chosen), (["right", "none", "This window could not be turned."], (1280, 720)))
+        self.assertEqual((messages, monitor.chosen), (["right", "none", "This screen could not be turned."], (1280, 720)))
 
     def test_only_our_own_monitor_is_turned(self):
         listing = ("\x1b[01;32mOutput: \x1b[0;0m1 DP-1 aaaa-1\n\tRotation: 2\n"
@@ -333,7 +427,14 @@ class MonitorShapeTests(unittest.TestCase):
         with patch.object(FakeGLib, "Variant", lambda signature, value: value):
             portal.forward_input(5, (1920, 1080), {
                 "action": "portal_pointer", "button": 1, "pressed": True, "xy": [0.1, 0.25]})
-        self.assertEqual(sent[0][1][-2:], (108.0, 480.0))
+            self.assertEqual(sent[0][1][-2:], (108.0, 480.0))
+            # The portal still thinks that the turned monitor is 1080 pixels high.
+            sent.clear()
+            portal.first_size = (1920, 1080)
+            portal.forward_input(5, (1920, 1080), {
+                "action": "portal_pointer", "button": 0, "pressed": False, "xy": [0.1, 0.75]})
+        self.assertEqual([(method, values[-2:]) for method, values in sent],
+                         [("NotifyPointerMotionAbsolute", (108.0, 1079)), ("NotifyPointerMotion", (0.0, 361.0))])
 
     def test_pointer_moves_between_the_screens(self):
         portal = FakePortal(None)
@@ -359,7 +460,10 @@ class InputSwitchTests(unittest.TestCase):
         started, idle = [], []
         workspace = types.SimpleNamespace(glib=types.SimpleNamespace(Error=FakeGLib.Error, idle_add=idle.append))
 
-        def start(_script, target, receive, _name):
+        def start(_script, target, receive, name):
+            if name == "rayliminal-place":
+                started.append("place " + target["side"])
+                return lambda: started.append("leave")
             started.append((target["side"], target["resume"], target["pid"]))
             receive({"resume": "{app}" if target["side"] == "desktop" else "", "dx": -900, "dy": 0})
             return lambda: started.append("stopped")
@@ -375,7 +479,8 @@ class InputSwitchTests(unittest.TestCase):
                 switch.check()
                 while idle:
                     idle.pop()()
-            self.assertEqual(started, [("desktop", "", 42), "stopped", ("glasses", "{app}", 42), "stopped"])
+            self.assertEqual(started, ["place glasses", "leave", "place desktop", ("desktop", "", 42), "stopped",
+                                       "leave", "place glasses", ("glasses", "{app}", 42), "stopped"])
             self.assertEqual(json.loads((directory / "pointer-move.json").read_text()), {"dx": -900, "dy": 0})
             workspace.start = unittest.mock.Mock(side_effect=RuntimeError("no KWin"))
             desktop_window.write_json(directory / "input-side.json", {"serial": 3, "side": "desktop"})
@@ -385,106 +490,44 @@ class InputSwitchTests(unittest.TestCase):
             workspace.start.assert_called_once()
 
 
-class FakeWorkspace(kwin_workspace.Workspace):
-    def __init__(self, windows, answer=None):
-        self.windows = windows
-        self.answer = answer
-        self.taken = None
-        self.returned = []
-        self.glib = FakeGLib
-        self.portal = types.SimpleNamespace(cancelled=False, closed=False)
-        self.moved = None
-        self.asked = False
-
-    def snapshot(self):
-        return {"outputs": [], "active": "", "windows": list(self.windows)}
-
-    def run(self, _script, target=None, on_event=None):
-        if _script == kwin_workspace.GIVE_BACK:
-            self.returned.append(target["id"])
-            return True
-        self.moved = target["id"]
-        return {"id": target["id"], "output": "DP-1"}
-
-    def ask(self, entries, _heading):
-        self.asked = True
-        self.offered = [entry["id"] for entry in entries]
-        return self.answer
+class OutputTests(unittest.TestCase):
+    def test_finds_the_monitor_that_was_added(self):
+        workspace = kwin_workspace.Workspace.__new__(kwin_workspace.Workspace)
+        workspace.portal = types.SimpleNamespace(cancelled=False, closed=False)
+        old = ["eDP-1", "Virtual-virtual-xdp-kde-"]
+        answers = [old, [*old, "DP-1"], [*old, "DP-1", "Virtual-virtual-xdp-kde--1"]]
+        workspace.outputs = lambda: answers.pop(0)
+        with patch.object(kwin_workspace.time, "sleep", lambda _seconds: None):
+            self.assertEqual(workspace.new_output(old), "Virtual-virtual-xdp-kde--1")
 
 
-class FakeApplication:
-    def __init__(self, workspace):
-        self.workspace = workspace
-        self.launched = False
-        self.single = False
+class ScreenNameTests(unittest.TestCase):
+    def test_knows_which_plasma_needs_extra_names(self):
+        for version, needed in (("kwin 6.6.6\n", True), ("kwin 6.6.90\n", True), ("kwin 6.7.0\n", False),
+                                ("kwin 7.0.1\n", False), ("", True)):
+            self.assertEqual(panel_host.shares_screen_names(version), needed)
 
-    def get_filename(self):
-        return "/usr/share/applications/org.kde.kate.desktop"
+    def test_a_removed_screen_frees_its_number(self):
+        def screen(number, managed=True):
+            slot = panel_host.DesktopCapture.__new__(panel_host.DesktopCapture)
+            slot.number, slot.managed = number, managed
+            return slot
 
-    def get_startup_wm_class(self):
-        return None
+        self.assertEqual(panel_host.free_number([]), 1)
+        self.assertEqual(panel_host.free_number([screen(1, managed=False), object()]), 1)
+        self.assertEqual(panel_host.free_number([screen(1), screen(2)]), 3)
+        self.assertEqual(panel_host.free_number([screen(3), screen(2)]), 1)
 
-    def get_executable(self):
-        return "kate"
-
-    def get_boolean(self, _key):
-        return self.single
-
-    def list_actions(self):
-        return []
-
-    def launch(self, _files, _context):
-        self.launched = True
-        self.workspace.windows.append(window("new"))
-        return True
-
-
-def window(identifier, output="DP-1"):
-    return {"id": identifier, "desktop": "org.kde.kate", "appClass": "kate", "title": identifier, "output": output}
-
-
-@patch.object(kwin_workspace.time, "sleep", lambda _seconds: None)
-class PlacementTests(unittest.TestCase):
-    def place(self, windows, answer=None, single=False):
-        workspace = FakeWorkspace(windows, answer)
-        application = FakeApplication(workspace)
-        application.single = single
-        workspace.place(application, "Virtual-virtual-xdp-kde--1")
-        return workspace, application
-
-    def test_an_open_window_is_never_taken_without_asking(self):
-        workspace, application = self.place([window("older"), window("recent")], "older")
-        self.assertEqual(workspace.offered, ["recent", "older", "new"])
-        self.assertEqual((workspace.moved, application.launched), ("older", False))
-        with self.assertRaises(RuntimeError):
-            self.place([window("recent")], None)
-
-    def test_a_new_window_leaves_the_open_one_alone(self):
-        workspace, application = self.place([window("open")], "new")
-        self.assertEqual((workspace.moved, application.launched, workspace.taken), ("new", True, None))
-
-    def test_open_starts_an_app_that_is_not_running(self):
-        workspace, application = self.place([])
-        self.assertEqual((workspace.moved, workspace.asked, application.launched), ("new", False, True))
-
-    def test_window_in_another_panel_stays_there(self):
-        workspace, application = self.place([window("taken", "Virtual-virtual-xdp-kde-")])
-        self.assertEqual((workspace.moved, application.launched), ("new", True))
-
-    def test_an_app_with_one_window_offers_no_new_one(self):
-        workspace, _ = self.place([window("only")], "only", single=True)
-        self.assertEqual(workspace.offered, ["only"])
-        with self.assertRaisesRegex(RuntimeError, "only have one window"):
-            self.place([window("taken", "Virtual-virtual-xdp-kde-")], single=True)
-
-    def test_a_chosen_window_goes_back_once(self):
-        workspace, application = self.place([window("first"), window("second")], "first")
-        workspace.answer = "second"
-        workspace.place(application, "Virtual-virtual-xdp-kde--1")
-        self.assertEqual(workspace.returned, ["first"])
-        workspace.give_back()
-        workspace.give_back()
-        self.assertEqual(workspace.returned, ["first", "second"])
+    def test_an_extra_screen_runs_as_its_own_app(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"XDG_DATA_HOME": folder}), \
+                patch.object(panel_host.shutil, "which", lambda _name: "/usr/bin/systemd-run"):
+            command = panel_host.as_own_app(["python3", "helper"], 2)
+            entry = Path(folder) / "applications/RayLiminal2.desktop"
+            self.assertIn("NoDisplay=true", entry.read_text())
+            unit = next(part for part in command if part.startswith("--unit=")).split("=")[1]
+            self.assertEqual(desktop_window.permission_owner(f"0::/user.slice/{unit}.scope"), "RayLiminal2")
+            self.assertEqual(command[-2:], ["python3", "helper"])
+            self.assertNotIn(unit, panel_host.as_own_app(["python3"], 2)[-2])
 
 
 class IconTests(unittest.TestCase):

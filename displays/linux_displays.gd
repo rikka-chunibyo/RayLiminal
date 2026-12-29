@@ -12,13 +12,11 @@ const TRACKING_RULE := "res://linux_bridge/70-rayliminal.rules"
 const POINTER_SETUP := "--kwin-pointer"
 const TRACKING_SETUP := "--tracking"
 const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and reconnect them."
-const DESKTOP_WINDOW := "rayliminal:desktop-window"
-const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
-const POINTER_INSTALL := "Clicks cannot reach this app yet. In the main window, open Displays and choose Install KDE spatial pointer."
-const POINTER_ENABLE := "Clicks cannot reach this app: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
+const POINTER_INSTALL := "Clicks cannot reach this screen yet. In the main window, open Displays and choose Install KDE spatial pointer."
+const POINTER_ENABLE := "Clicks cannot reach this screen: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
 const SWITCH_HINT := "%s switches keyboard and mouse between the glasses and the desktop."
 const INPUT_AWAY := "Keyboard and mouse are on the desktop. Press %s or click here to come back."
-const FRAME_HEADER := 12
+const FRAME_HEADER := 20
 var switch_key := ""
 var switch_serial := 0
 var panel_sizes: Dictionary[int, Vector2i] = {}
@@ -109,10 +107,12 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	spatial_output.title = "RayLiminal Spatial Output"
 	spatial_output.visible = false
 	spatial_output.force_native = true
+	spatial_output.escape_closes = false
+	spatial_output.shortcut_closes = not managed_desktop
 	spatial_output.controls.adapter = self
 	add_child(spatial_output)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.text = "Use Open app on the glasses display."
+	status.text = "Use Add screen on the glasses display."
 	contents.add_child(status)
 	install_pointer = add_button(contents, "Install KDE spatial pointer", _run_setup.bind(POINTER_SETUP))
 	var bundle := OS.get_executable_path().get_base_dir()
@@ -138,7 +138,8 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_notice.hide()
 	contents.add_child(setup_notice)
 	set_process(false)
-	_refresh_apps()
+	if not managed_desktop:
+		_refresh_apps()
 
 
 func open_menu() -> void:
@@ -182,7 +183,7 @@ func _query_helper(source: String, option: String) -> Variant:
 	var output: Array = []
 	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
 	var bootstrap := "import base64; exec(base64.b64decode('%s'))" % encoded
-	var code := OS.execute("python3", PackedStringArray(["-c", bootstrap, option]), output, true)
+	var code := OS.execute("python3", PackedStringArray(["-W", "ignore", "-c", bootstrap, option]), output, true)
 	var report := JSON.new()
 	if code in [0, 1] and not output.is_empty() and report.parse(str(output[0])) == OK:
 		return report.data
@@ -283,7 +284,7 @@ func _poll_setup() -> void:
 		_report_setup(_setup_result("KDE pointer setup did not finish."))
 		return
 	if _check_dependencies():
-		status.text = "Linux support is ready. Use Open app on the glasses display."
+		status.text = "Linux support is ready. Use Add screen on the glasses display."
 		return
 	if not succeeded:
 		_report_setup(_setup_result("Linux setup did not finish."))
@@ -319,7 +320,7 @@ func _present_screen(target: int) -> void:
 	presented_screen_count = DisplayServer.get_screen_count()
 	spatial_output.present(preview, target)
 	if managed_desktop:
-		# The shortcut must work before the first app is open, because the pointer is already held.
+		# The shortcut must work before the first screen is added, because the pointer is already held.
 		_command("shortcuts", 0)
 	output_started.emit()
 
@@ -353,7 +354,7 @@ func _screen_area(screen: int) -> Rect2i:
 	return Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
 
 
-## Closing an app also removes a screen, its virtual monitor. The output only ends when its own screen is gone.
+## Removing one of our screens also removes a display. The output only ends when its own screen is gone.
 static func is_output_lost(presented: Rect2i, current: Rect2i, is_candidate: bool) -> bool:
 	return current != presented and (not is_candidate or current.size != presented.size)
 
@@ -423,43 +424,58 @@ func app_entries() -> Array:
 	if app_query != null and (installed_apps.is_empty() or not app_query.is_alive()):
 		_finish_app_query()
 	_refresh_apps()
-	var choices: Array = [
+	return installed_apps
+
+
+func adds_screens() -> bool:
+	return true
+
+
+func needs_launcher(id: int) -> bool:
+	return not managed_desktop and id >= 0 and id not in desktop_windows
+
+
+func open_on_screen(id: int, app: String) -> void:
+	remember_app(app)
+	_command("open_app", id, {"app_id": app})
+
+
+func switch_app(id: int) -> void:
+	_command("switch_app", id)
+
+
+func share_entries() -> Array:
+	return [
 		{"id": DESKTOP_WINDOW, "label": tr("Share desktop window"), "share": true},
 		{"id": DESKTOP_MONITOR, "label": tr("Share entire monitor"), "share": true},
 	]
-	for entry: Dictionary in installed_apps:
-		if not managed_desktop or not str(entry["id"]).begins_with("desktop-profile:"):
-			choices.append(entry)
-	return choices
+
+
+## Workspaces from older versions have an app in each window.
+func saved_app(app: String) -> String:
+	return app if app in [DESKTOP_WINDOW, DESKTOP_MONITOR] else SCREEN
 
 
 func close_label(id: int) -> String:
-	if id in desktop_monitors:
-		return "Release app"
 	if id in desktop_windows:
 		return "Stop sharing"
-	return "Close app" if id in active else "Close window"
+	return "Remove screen" if id in active else "Close window"
 
 
 func launch_app_panel(id: int, app: String) -> void:
 	if id < 0:
 		return
-	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y], "fps": capture_rate}
-	if app in [DESKTOP_WINDOW, DESKTOP_MONITOR]:
-		_command("launch", id, capture)
-	elif managed_desktop:
-		if not missing_dependencies.is_empty() or not dependency_problem.is_empty():
-			status.text = "Install Linux support from the Displays settings first."
-			return
-		_command("open_on_desktop", id, capture)
-	elif pid > 0 or _check_dependencies():
+	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y], "fps": capture_rate, "managed": managed_desktop}
+	if app == SCREEN and managed_desktop and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
+		status.text = "Install Linux support from the Displays settings first."
+	elif managed_desktop or app != SCREEN or pid > 0 or _check_dependencies():
 		_command("launch", id, capture)
 
 
 func high_rate_note() -> String:
 	if managed_desktop:
-		return "Plasma limits app windows to 60 FPS. Shared monitors and windows can reach 120."
-	return "App windows get as close to 120 FPS as this computer allows. A lower resolution helps."
+		return "Plasma limits screens to 60 FPS. Shared monitors and windows can reach 120."
+	return "Screens get as close to 120 FPS as this computer allows. A lower resolution helps."
 
 
 func has_launch_failed(id: int) -> bool:
@@ -541,6 +557,11 @@ func _poll_switch() -> void:
 		DirAccess.remove_absolute(key_path)
 		if not switch_key.is_empty():
 			spatial_output.controls.show_notice(tr(SWITCH_HINT) % switch_key)
+	var close_request := instance_dir.path_join("close-request")
+	if FileAccess.file_exists(close_request):
+		DirAccess.remove_absolute(close_request)
+		if spatial_output.visible:
+			spatial_output.stop()
 	var request := instance_dir.path_join("switch-request")
 	if FileAccess.file_exists(request):
 		var side: Variant = JSON.parse_string(FileAccess.get_file_as_string(request))
@@ -604,6 +625,7 @@ func _process(_delta: float) -> void:
 			continue
 		var serial := file.get_32()
 		var resolution := Vector2i(file.get_32(), file.get_32())
+		var shape := Vector2(file.get_32(), file.get_32())
 		var pixel_bytes := resolution.x * resolution.y * 4
 		if file.get_length() != FRAME_HEADER + pixel_bytes:
 			continue
@@ -611,10 +633,10 @@ func _process(_delta: float) -> void:
 			frame_ids[index] = serial
 			panel_sizes[index] = resolution
 			_read_source_size(index, resolution)
-			upload_frame(index, file.get_buffer(pixel_bytes), resolution)
+			upload_frame(index, file.get_buffer(pixel_bytes), resolution, shape.aspect())
 	if pid > 0 and not OS.is_process_running(pid):
 		_clear_backend()
-		status.text = "The Linux display worker stopped. Open an app to restart it."
+		status.text = "The Linux display worker stopped. Add a screen to restart it."
 
 
 func _read_source_size(index: int, resolution: Vector2i) -> void:
@@ -663,16 +685,6 @@ func pending_window_choice() -> Dictionary:
 	return {}
 
 
-func can_switch_window(id: int) -> bool:
-	return id in desktop_monitors
-
-
-func switch_window(id: int, app: String) -> void:
-	if can_switch_window(id) and not app.is_empty():
-		_command("open_on_desktop", id, {"app_id": app, "size": [capture_size.x, capture_size.y],
-			"fps": capture_rate})
-
-
 func can_turn_window(id: int) -> bool:
 	return id in desktop_monitors
 
@@ -694,7 +706,8 @@ static func title_targets(bars: Array[Dictionary], view: Vector2) -> Array[Dicti
 			var area: Rect2 = bar[part]
 			var corners: Array = []
 			for corner in [area.position, Vector2(area.end.x, area.position.y), area.end, Vector2(area.position.x, area.end.y)]:
-				corners.append([corner.x / view.x, corner.y / view.y])
+				var point: Vector2 = (bar["frame"] as Transform2D) * corner
+				corners.append([point.x / view.x, point.y / view.y])
 			targets.append({"output": "", "corners": corners, "depth": float(bar["depth"]) - 0.001})
 	return targets
 
