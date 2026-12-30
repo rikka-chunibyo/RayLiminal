@@ -111,6 +111,9 @@ func _setup_trackpad() -> void:
 		else:
 			java.panelKey(panel_index.call(), 4)
 	)
+	if java != null and java.supportsPhonePanelControl():
+		_button(tools, "Phone screen off", func() -> void: java.setPhonePanelBlanked(true))
+		_button(tools, "Phone screen on", func() -> void: java.setPhonePanelBlanked(false))
 	var keyboard := HBoxContainer.new()
 	stack.add_child(keyboard)
 	var typing := LineEdit.new()
@@ -348,7 +351,34 @@ func _process(_delta: float) -> void:
 		if size != image.get_size():
 			image.resize(maxi(1, size.x), maxi(1, size.y), Image.INTERPOLATE_BILINEAR)
 		image.convert(Image.FORMAT_RGBA8)
-		java.presentFrame(image.get_data(), image.get_width(), image.get_height())
+		var projection := _output_projection()
+		java.presentFrame(image.get_data(), image.get_width(), image.get_height(), projection.ids, projection.corners)
+
+
+func _output_projection() -> Dictionary:
+	var camera := preview.get_camera_3d()
+	var ordered: Array[Dictionary] = []
+	for index in panel_ids.size():
+		var id := panel_ids[index]
+		var panel: Node3D = workspace.panels[index]
+		if not captured.has(id) or not panel.visible:
+			continue
+		# Omit the back of a screen and planes intersecting the camera.
+		var toward_camera := camera.global_position - panel.global_position
+		if panel.global_basis.z.dot(toward_camera) <= 0.0:
+			continue
+		var corners: PackedVector2Array = workspace.project_panel(index, camera, Vector2(preview.size))
+		if corners.size() == 4:
+			ordered.append({"id": id, "corners": corners, "depth": -camera.to_local(panel.global_position).z})
+	ordered.sort_custom(func(a: Dictionary, b: Dictionary) -> bool: return a.depth > b.depth)
+	var ids := PackedInt32Array()
+	var coordinates := PackedFloat32Array()
+	for entry in ordered:
+		ids.append(entry.id)
+		for corner: Vector2 in entry.corners:
+			coordinates.append(corner.x)
+			coordinates.append(corner.y)
+	return {"ids": ids, "corners": coordinates}
 
 
 func _exit_tree() -> void:

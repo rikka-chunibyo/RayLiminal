@@ -9,6 +9,7 @@ import android.hardware.display.VirtualDisplayConfig;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Process;
+import android.view.Display;
 import android.view.Surface;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -28,11 +29,13 @@ public final class PanelService extends IPanelService.Stub {
     private final java.util.Map<Integer, android.util.Size> sizes = new java.util.HashMap<>();
     private final int appUid;
     private final Context shell;
+    private final HandsetPanelPower handsetPanelPower;
 
     public PanelService(Context context) throws Exception {
         appUid = context.getApplicationInfo().uid;
         if (Process.myUid() != SHELL_UID) throw new SecurityException("Start Shizuku in ADB mode.");
         shell = context.createPackageContext("com.android.shell", 0);
+        handsetPanelPower = new HandsetPanelPower(shell);
     }
 
     @Override public synchronized int createPanel(int index, Surface surface, int width, int height, int fps) {
@@ -191,9 +194,25 @@ public final class PanelService extends IPanelService.Stub {
         if (Binder.getCallingUid() != appUid) throw new SecurityException("Only RayLiminal may use this service.");
     }
 
+    @Override public synchronized String setPhonePanelBlanked(boolean blank, int outputDisplayId) {
+        enforceCaller();
+        long identity = Binder.clearCallingIdentity();
+        try {
+            return handsetPanelPower.setBlanked(blank, outputDisplayId);
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
+    }
+
     @Override public synchronized void destroy() {
         if (Binder.getCallingUid() != Process.myUid()) enforceCaller();
-        for (VirtualDisplay display : displays.values()) if (display != null) display.release();
+        long identity = Binder.clearCallingIdentity();
+        try {
+            handsetPanelPower.setBlanked(false, Display.INVALID_DISPLAY);
+            for (VirtualDisplay display : displays.values()) if (display != null) display.release();
+        } finally {
+            Binder.restoreCallingIdentity(identity);
+        }
         System.exit(0);
     }
 }

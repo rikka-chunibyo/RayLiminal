@@ -10,6 +10,7 @@ import android.os.IBinder;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
@@ -19,6 +20,7 @@ import android.media.Image;
 import android.media.ImageReader;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
@@ -100,6 +102,7 @@ public final class DisplayBridge {
         Image waiting;
         boolean scheduled;
         final AtomicReference<byte[]> frame = new AtomicReference<>();
+        byte[] outputPixels;
         ImageReader reader;
         VirtualDisplay display;
         Presentation pattern;
@@ -111,7 +114,7 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(7).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(8).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
         Shizuku.addBinderDeadListener(binderDead);
         Shizuku.addBinderReceivedListenerSticky(binderReceived);
@@ -191,6 +194,7 @@ public final class DisplayBridge {
                 if (presentation == window) {
                     presentation = null;
                     output = null;
+                    clearOutputFrames();
                     stopOutputSession();
                     report("External presentation ended.");
                 }
@@ -224,20 +228,73 @@ public final class DisplayBridge {
         output = null;
         if (old != null) {
             old.dismiss();
+            clearOutputFrames();
             stopOutputSession();
         }
         report("External output stopped.");
     }
 
     private void stopOutputSession() {
+        IPanelService host = helper;
+        if (host != null && supportsPhonePanelControl()) {
+            calls.execute(() -> {
+                try {
+                    String failure = host.setPhonePanelBlanked(false, Display.INVALID_DISPLAY);
+                    if (!failure.isEmpty()) report("Phone screen control failed: %s", failure);
+                } catch (Exception error) {
+                    report("Phone screen control failed: %s", describe(error));
+                }
+            });
+        }
         Context context = activity.getApplicationContext();
         context.stopService(new Intent(context, OutputSessionService.class));
     }
 
-    public void presentFrame(byte[] pixels, int width, int height) {
+    public boolean supportsPhonePanelControl() {
+        return android.os.Build.VERSION.SDK_INT == 33;
+    }
+
+    public void setPhonePanelBlanked(boolean blank) {
+        ui.post(() -> {
+            if (closed || !supportsPhonePanelControl()) return;
+            IPanelService host = helper;
+            if (host == null) {
+                report("Connect Shizuku, then use the phone screen button again.");
+                connectOnUi(true);
+                return;
+            }
+            Presentation destination = presentation;
+            if (blank && (destination == null || !destination.getDisplay().isValid())) {
+                report("Start external output before blanking the phone screen.");
+                return;
+            }
+            int id = destination == null ? Display.INVALID_DISPLAY : destination.getDisplay().getDisplayId();
+            calls.execute(() -> {
+                try {
+                    String failure = host.setPhonePanelBlanked(blank, id);
+                    if (!failure.isEmpty()) {
+                        report("Phone screen control failed: %s", failure);
+                    } else if (blank) {
+                        report("Phone panel off requested. Press the Side button to wake it.");
+                    } else {
+                        report("Phone panel restore requested.");
+                    }
+                } catch (Exception error) {
+                    report("Phone screen control failed: %s", describe(error));
+                }
+            });
+        });
+    }
+
+    private void clearOutputFrames() {
+        for (Slot slot : slots.values()) slot.outputPixels = null;
+    }
+
+    public void presentFrame(byte[] pixels, int width, int height, int[] panelIds, float[] corners) {
         FrameView view = output;
-        if (view != null && width > 0 && height > 0 && pixels.length == width * height * 4) {
-            view.submit(new Frame(pixels, width, height));
+        if (view != null && width > 0 && height > 0 && pixels.length == width * height * 4
+                && corners.length == panelIds.length * 8) {
+            view.submit(new Frame(pixels, width, height, panelIds, corners));
         }
     }
 
@@ -538,6 +595,7 @@ public final class DisplayBridge {
         slot.reader = null;
         slot.owner = null;
         slot.frame.set(null);
+        slot.outputPixels = null;
     }
 
     private void readFrame(Slot slot, ImageReader reader) {
@@ -562,7 +620,7 @@ public final class DisplayBridge {
         }, (wait + 999_999) / 1_000_000);
     }
 
-    private static void copyFrame(Slot slot, long interval) {
+    private void copyFrame(Slot slot, long interval) {
         long now = System.nanoTime();
         // Count from the slot, not from the frame, so small delays do not add up.
         slot.nextFrame = (now - slot.nextFrame < interval ? slot.nextFrame : now) + interval;
@@ -581,6 +639,11 @@ public final class DisplayBridge {
                 source.get(pixels, row * line, line);
             }
             slot.frame.set(pixels);
+            FrameView view = output;
+            if (view != null) {
+                slot.outputPixels = pixels;
+                view.sourceChanged();
+            }
         }
     }
 
@@ -596,18 +659,41 @@ public final class DisplayBridge {
         final int width;
         final int height;
 
-        Frame(byte[] pixels, int width, int height) {
+        final int[] panelIds;
+        final float[] corners;
+        final long receivedAt = SystemClock.uptimeMillis();
+
+        Frame(byte[] pixels, int width, int height, int[] panelIds, float[] corners) {
             this.pixels = pixels;
             this.width = width;
             this.height = height;
+            this.panelIds = panelIds;
+            this.corners = corners;
         }
     }
 
-    private static final class FrameView extends View {
+    private static final class PanelBitmap {
+        final Bitmap bitmap;
+        byte[] pixels;
+
+        PanelBitmap(int width, int height) {
+            bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        }
+    }
+
+    private final class FrameView extends View {
+        private static final long SCENE_TIMEOUT_MS = 350;
         private final AtomicReference<Frame> latest = new AtomicReference<>();
         private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
         private final RectF destination = new RectF();
+        private final Matrix transform = new Matrix();
+        private final float[] sourceQuad = new float[8];
+        private final float[] targetQuad = new float[8];
+        private final java.util.Map<Integer, PanelBitmap> panelBitmaps = new java.util.HashMap<>();
         private Bitmap bitmap;
+        private int[] panelIds = new int[0];
+        private float[] corners = new float[0];
+        private long sceneReceivedAt;
 
         FrameView(Context context) {
             super(context);
@@ -618,24 +704,71 @@ public final class DisplayBridge {
             postInvalidateOnAnimation();
         }
 
+        void sourceChanged() {
+            if (panelIds.length > 0 && SystemClock.uptimeMillis() - sceneReceivedAt >= SCENE_TIMEOUT_MS) {
+                postInvalidateOnAnimation();
+            }
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             canvas.drawColor(Color.BLACK);
             Frame frame = latest.getAndSet(null);
             if (frame != null) {
+                sceneReceivedAt = frame.receivedAt;
+                panelIds = frame.panelIds;
+                corners = frame.corners;
+                panelBitmaps.clear();
                 if (bitmap == null || bitmap.getWidth() != frame.width || bitmap.getHeight() != frame.height) {
                     bitmap = Bitmap.createBitmap(frame.width, frame.height, Bitmap.Config.ARGB_8888);
                 }
                 bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(frame.pixels));
             }
-            if (bitmap != null) {
-                float scale = Math.min((float) getWidth() / bitmap.getWidth(), (float) getHeight() / bitmap.getHeight());
-                float width = bitmap.getWidth() * scale;
-                float height = bitmap.getHeight() * scale;
-                float x = (getWidth() - width) / 2;
-                float y = (getHeight() - height) / 2;
-                destination.set(x, y, x + width, y + height);
+            if (bitmap == null) return;
+            float scale = Math.min((float) getWidth() / bitmap.getWidth(), (float) getHeight() / bitmap.getHeight());
+            float width = bitmap.getWidth() * scale;
+            float height = bitmap.getHeight() * scale;
+            float x = (getWidth() - width) / 2;
+            float y = (getHeight() - height) / 2;
+            destination.set(x, y, x + width, y + height);
+            if (panelIds.length > 0 && SystemClock.uptimeMillis() - sceneReceivedAt >= SCENE_TIMEOUT_MS) {
+                drawLivePanels(canvas);
+            } else {
                 canvas.drawBitmap(bitmap, null, destination, paint);
             }
+        }
+
+        // ImageReader callbacks keep arriving on the Android UI thread when Godot's phone surface pauses.
+        private void drawLivePanels(Canvas canvas) {
+            canvas.save();
+            canvas.clipRect(destination);
+            canvas.drawColor(Color.rgb(7, 9, 13));
+            for (int i = 0; i < panelIds.length; i++) {
+                int id = panelIds[i];
+                Slot slot = slots.get(id);
+                if (slot == null || slot.outputPixels == null || slot.displayId == Display.INVALID_DISPLAY) {
+                    panelBitmaps.remove(id);
+                    continue;
+                }
+                PanelBitmap panel = panelBitmaps.get(id);
+                if (panel == null || panel.bitmap.getWidth() != slot.width || panel.bitmap.getHeight() != slot.height) {
+                    panel = new PanelBitmap(slot.width, slot.height);
+                    panelBitmaps.put(id, panel);
+                }
+                if (panel.pixels != slot.outputPixels) {
+                    panel.pixels = slot.outputPixels;
+                    panel.bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(panel.pixels));
+                }
+                sourceQuad[2] = sourceQuad[4] = slot.width;
+                sourceQuad[5] = sourceQuad[7] = slot.height;
+                for (int j = 0; j < 8; j += 2) {
+                    targetQuad[j] = destination.left + corners[i * 8 + j] * destination.width();
+                    targetQuad[j + 1] = destination.top + corners[i * 8 + j + 1] * destination.height();
+                }
+                if (transform.setPolyToPoly(sourceQuad, 0, targetQuad, 0, 4)) {
+                    canvas.drawBitmap(panel.bitmap, transform, paint);
+                }
+            }
+            canvas.restore();
         }
     }
 }

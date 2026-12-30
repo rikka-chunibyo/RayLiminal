@@ -20,7 +20,9 @@ Choose a display and select **Present 3D scene**. Add a screen from the workspac
 
 Connect the glasses or monitor and select it under **Displays**. Start Shizuku in ADB mode to open installed apps from the glasses toolbar. RayLiminal connects automatically once permission is granted. The phone asks for permission the first time you open the app launcher. The phone’s **Trackpad** opens fullscreen in portrait. **Rotate** switches between portrait and landscape. **App** and **Layout** switch between using and arranging windows. **Open app**, **Recenter**, and **Window tools** are also available from the phone. Closing a RayLiminal screen closes the Android tasks on that virtual display.
 
-External output starts a foreground service to help Android retain the session when you leave the phone controls. Godot can pause frame updates when Android suspends its rendering surface, so continuous output with the screen locked is device-dependent and still needs verification.
+On Android 13, with wired output active and Shizuku connected, choose **Phone screen off** in the trackpad. You can continue using the trackpad with the phone panel dark. Tap **Phone screen on** to restore it, or use the Side button to cycle the phone screen off and back on. This was tested on a Samsung phone running Android 13. [Display power notes](docs/android-display-power.md)
+
+External output starts a foreground service to retain the session. When Android pauses Godot’s phone window, the external display draws incoming app frames in their last visible positions. Head tracking and layout updates resume with the Godot scene. Live output depends on the phone keeping the external display and app surfaces active.
 
 ## Linux screens
 

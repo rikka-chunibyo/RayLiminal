@@ -84,6 +84,19 @@ func panel_size(index: int) -> Vector2:
 	return (panels[index].mesh as QuadMesh).size
 
 
+## The front-facing quad in normalized viewport coordinates, clockwise from top left.
+func project_panel(index: int, view: Camera3D, viewport_size: Vector2) -> PackedVector2Array:
+	var panel := panels[index]
+	var half := panel_size(index) / 2.0
+	var corners := PackedVector2Array()
+	for corner: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
+		var point := panel.to_global(Vector3(corner.x * half.x, corner.y * half.y, 0))
+		if view.is_position_behind(point):
+			return PackedVector2Array()
+		corners.append(view.unproject_position(point) / viewport_size)
+	return corners
+
+
 func is_portrait(index: int) -> bool:
 	var size := panel_size(index)
 	return size.y > size.x

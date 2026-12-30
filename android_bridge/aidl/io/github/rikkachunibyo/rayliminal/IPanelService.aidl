@@ -8,5 +8,6 @@ interface IPanelService {
     String touch(int index, int displayId, int x, int y, int endX, int endY, int duration) = 4;
     String key(int index, int displayId, int keyCode) = 5;
     String typeText(int index, int displayId, String text) = 6;
+    String setPhonePanelBlanked(boolean blank, int outputDisplayId) = 7;
     void destroy() = 16777114;
 }

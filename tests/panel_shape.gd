@@ -3,6 +3,7 @@ extends SceneTree
 const Main = preload("res://ui/main.tscn")
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const LinuxDisplays = preload("res://displays/linux_displays.gd")
+const AndroidDisplays = preload("res://displays/android_displays.gd")
 const STEP := 1.0 / 60.0
 
 var path := "user://panel-shape-%d.cfg" % Time.get_ticks_usec()
@@ -20,6 +21,7 @@ func check(name: String, passed: bool) -> void:
 
 func run() -> void:
 	check_sizes()
+	check_output_projection()
 	check_rows()
 	check_follow()
 	check_frames()
@@ -55,6 +57,43 @@ func check_sizes() -> void:
 		space.set_shape(0, bad)
 		check("invalid shape", space.panel_size(0) == before)
 	space.free()
+
+
+func check_output_projection() -> void:
+	var viewport := SubViewport.new()
+	viewport.size = Vector2i(1200, 800)
+	root.add_child(viewport)
+	var space := Workspace.new()
+	viewport.add_child(space)
+	space.add_panel()
+	space.add_panel()
+	space.panels[1].position = Vector3(0, 0, -3.0)
+	var displays := AndroidDisplays.new()
+	displays.preview = viewport
+	displays.workspace = space
+	displays.panel_ids.assign([11, 12])
+	displays.captured[11] = picture(48, 27)
+	displays.captured[12] = picture(48, 27)
+	var projection := displays._output_projection()
+	check("background panels draw far to near", projection.ids == PackedInt32Array([12, 11]))
+	if projection.corners.size() == 16:
+		var quad: PackedFloat32Array = projection.corners.slice(8)
+		check("quad corners map clockwise from top left", quad[0] < quad[2] and quad[1] < quad[7]
+			and is_equal_approx(quad[0], quad[6]) and is_equal_approx(quad[1], quad[3]))
+	else:
+		check("four projected corners for each window", false)
+	space.panels[1].hide()
+	space.panels[0].position.z = 1.0
+	check("hidden and behind-camera windows are skipped", displays._output_projection().ids.is_empty())
+	displays.output_controls.free()
+	displays.trackpad_button.free()
+	displays.trackpad_page.free()
+	displays.pad.free()
+	displays.menu.free()
+	displays.displays.free()
+	displays.status.free()
+	displays.free()
+	viewport.free()
 
 
 func check_rows() -> void:

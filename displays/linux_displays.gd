@@ -826,13 +826,8 @@ func _update_spatial_pointer() -> void:
 			if not panel.visible:
 				continue
 			var corners: Array = []
-			var half: Vector2 = workspace.panel_size(index) / 2.0
-			for direction: Vector2 in [Vector2(-1, 1), Vector2(1, 1), Vector2(1, -1), Vector2(-1, -1)]:
-				var world := panel.to_global(Vector3(direction.x * half.x, direction.y * half.y, 0))
-				if camera.is_position_behind(world):
-					break
-				var projected := camera.unproject_position(world) / host.size
-				corners.append([projected.x, projected.y])
+			for point: Vector2 in workspace.project_panel(index, camera, host.size):
+				corners.append([point.x, point.y])
 			if corners.size() == 4:
 				panels.append({"output": FileAccess.get_file_as_string(path), "corners": corners,
 					"depth": panel.global_position.distance_squared_to(camera.global_position)})
