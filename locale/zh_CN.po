@@ -881,3 +881,57 @@ msgstr "%d FPS"
 
 msgid "+%d more screens"
 msgstr "还有 %d 个屏幕"
+
+msgid "Install virtual display driver"
+msgstr "安装虚拟显示器驱动"
+
+msgid "The virtual display installer is missing."
+msgstr "缺少虚拟显示器驱动安装程序。"
+
+msgid "Approve the Windows driver installation prompt."
+msgstr "请在 Windows 中允许安装驱动。"
+
+msgid "Could not start the virtual display installer."
+msgstr "无法启动虚拟显示器驱动安装程序。"
+
+msgid "Starting virtual screen…"
+msgstr "正在打开虚拟屏幕…"
+
+msgid "Could not start the virtual screen."
+msgstr "无法打开虚拟屏幕。"
+
+msgid "Capture existing display"
+msgstr "捕获现有显示器"
+
+msgid "Windows could not remove the virtual screen (%s)."
+msgstr "Windows 无法移除虚拟屏幕（%s）。"
+
+msgid "The virtual display driver could not be installed."
+msgstr "无法安装虚拟显示器驱动。"
+
+msgid "The virtual display driver is already installed."
+msgstr "虚拟显示器驱动已安装。"
+
+msgid "Virtual display driver installed. Open Add screen on the workspace."
+msgstr "驱动已安装。请在工作区选择「添加屏幕」。"
+
+msgid "Driver installed. Restart Windows if virtual screens are unavailable."
+msgstr "驱动已安装。如果虚拟屏幕无法使用，请重新启动 Windows。"
+
+msgid "Driver installed. Restart Windows to finish setup."
+msgstr "驱动已安装。请重新启动 Windows 完成设置。"
+
+msgid "Driver installation was cancelled or could not start."
+msgstr "驱动安装已取消或无法启动。"
+
+msgid "Could not create a virtual screen (%s). Use Capture existing display in Workspace tools."
+msgstr "无法创建虚拟屏幕（%s）。请在工作区中选择「捕获现有显示器」。"
+
+msgid "This Windows screen does not support portrait at its current resolution."
+msgstr "此 Windows 屏幕在当前分辨率下不支持竖屏。"
+
+msgid "Could not change this screen's orientation."
+msgstr "无法旋转此屏幕。"
+
+msgid "Windows rejected the display mode (%s)."
+msgstr "Windows 无法使用此显示模式（%s）。"

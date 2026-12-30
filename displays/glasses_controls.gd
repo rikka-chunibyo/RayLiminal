@@ -400,6 +400,7 @@ func activate(index := -1) -> void:
 			"keyboard": keyboard_visible = not keyboard_visible
 			"resolution": _open_resolution(panel)
 			"open_app": _open_launcher(panel)
+			"capture_existing": _open_launcher()
 			"switch_app": adapter.switch_app(panel)
 			"delete":
 				var index_on_screen: int = adapter.panel_ids.find(panel)
@@ -599,9 +600,9 @@ func _open_resolution(id: int) -> void:
 		return
 	_open_tools_menu(id, tr("Screen resolution"))
 	resolution_target = id
-	var active_size: Vector2i = adapter.screen_size(id)
+	var active_size: Vector2i = adapter.current_screen_resolution(id)
 	var portrait: bool = adapter.workspace.is_portrait(index)
-	for size: Vector2i in adapter.CAPTURE_SIZES:
+	for size: Vector2i in adapter.screen_resolution_choices(id, portrait):
 		var dimensions := Vector2i(size.y, size.x) if portrait else size
 		var caption := "%d × %d" % [dimensions.x, dimensions.y]
 		if size == active_size:

@@ -2,6 +2,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include "virtual_monitors.h"
+#include <setupapi.h>
 
 #include <algorithm>
 #include <chrono>
@@ -64,7 +66,8 @@ std::set<std::wstring> virtualDisplays() {
             source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
                              path.sourceInfo.adapterId, path.sourceInfo.id};
             if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS) continue;
-            if (path.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL) {
+            if (path.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL
+                || virtual_monitors::isMttAdapter(path.targetInfo.adapterId)) {
                 virtualSources.insert(source.viewGdiDeviceName);
             } else {
                 physicalSources.insert(source.viewGdiDeviceName);
@@ -278,6 +281,135 @@ struct PanelInput {
     }
 };
 
+struct MonitorLock {
+    HANDLE mutex = CreateMutexW(nullptr, FALSE, L"Local\\RayLiminalVirtualMonitorTopology");
+    DWORD result = mutex ? WaitForSingleObject(mutex, 5000) : WAIT_FAILED;
+    bool acquired() const { return result == WAIT_OBJECT_0 || result == WAIT_ABANDONED; }
+    ~MonitorLock() {
+        if (acquired()) ReleaseMutex(mutex);
+        if (mutex) CloseHandle(mutex);
+    }
+};
+
+bool writeMessage(const fs::path &directory, const std::string &text, const std::wstring &name = L"result") {
+    const auto pending = directory / (name + L".tmp");
+    std::ofstream file(pending);
+    file << text;
+    file.close();
+    return file.good() && MoveFileExW(pending.c_str(), (directory / name).c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+void checkModeRequest(const fs::path &directory, const DISPLAYCONFIG_PATH_INFO &owned) {
+    const auto path = directory / L"mode.request";
+    std::ifstream request(path);
+    if (!request) return;
+    virtual_monitors::Mode mode{};
+    unsigned portrait = 0;
+    const bool valid = bool(request >> mode.width >> mode.height >> portrait) && portrait <= 1;
+    request.close();
+    if (!DeleteFileW(path.c_str())) return;
+
+    LONG status = ERROR_INVALID_PARAMETER;
+    if (valid) {
+        mode.portrait = portrait == 1;
+        MonitorLock lock;
+        status = lock.acquired() ? virtual_monitors::setMode(owned, mode) : ERROR_BUSY;
+    }
+    writeMessage(directory, std::to_string(status), L"mode.result");
+}
+
+int lease(const fs::path &directory, DWORD parent) {
+    HANDLE owner = OpenProcess(SYNCHRONIZE, FALSE, parent);
+    if (!owner) return 2;
+    DISPLAYCONFIG_PATH_INFO owned{};
+    LONG status;
+    {
+        MonitorLock lock;
+        status = lock.acquired() ? virtual_monitors::enable(owned) : ERROR_BUSY;
+    }
+    if (status != ERROR_SUCCESS) {
+        writeMessage(directory, "error " + std::to_string(status));
+        CloseHandle(owner);
+        return 1;
+    }
+    std::wstring name;
+    for (int attempt = 0; attempt < 30; ++attempt) {
+        name = virtual_monitors::sourceName(owned);
+        const auto available = monitors();
+        if (std::any_of(available.begin(), available.end(), [&](const auto &monitor) { return monitor.name == name; })) break;
+        name.clear();
+        Sleep(100);
+    }
+    std::string modes;
+    if (!name.empty()) {
+        for (const auto &mode : virtual_monitors::modesFor(name)) {
+            modes += std::to_string(mode.width) + " " + std::to_string(mode.height) + " "
+                + (mode.portrait ? "1\n" : "0\n");
+        }
+        writeMessage(directory, modes, L"modes");
+    }
+    if (!name.empty() && writeMessage(directory, displayId(name))) {
+        while (!fs::exists(directory / L"stop") && WaitForSingleObject(owner, 100) == WAIT_TIMEOUT) {
+            checkModeRequest(directory, owned);
+        }
+    } else {
+        writeMessage(directory, "error " + std::to_string(ERROR_DEVICE_NOT_CONNECTED));
+    }
+    {
+        MonitorLock lock;
+        status = lock.acquired() ? virtual_monitors::disable(owned) : ERROR_BUSY;
+    }
+    if (status != ERROR_SUCCESS) writeMessage(directory, "error " + std::to_string(status));
+    CloseHandle(owner);
+    return status == ERROR_SUCCESS ? 0 : 1;
+}
+
+constexpr GUID displayClass = {0x4d36e968, 0xe325, 0x11ce, {0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
+
+bool driverRegistered() {
+    const auto devices = SetupDiGetClassDevsW(&displayClass, nullptr, nullptr, DIGCF_PRESENT);
+    if (devices == INVALID_HANDLE_VALUE) return false;
+    bool found = false;
+    SP_DEVINFO_DATA device{};
+    device.cbSize = sizeof(device);
+    for (DWORD index = 0; SetupDiEnumDeviceInfo(devices, index, &device); ++index) {
+        wchar_t ids[512]{};
+        if (SetupDiGetDeviceRegistryPropertyW(devices, &device, SPDRP_HARDWAREID, nullptr,
+            reinterpret_cast<BYTE *>(ids), sizeof(ids), nullptr) && _wcsicmp(ids, L"Root\\MttVDD") == 0) {
+            found = true;
+            break;
+        }
+    }
+    SetupDiDestroyDeviceInfoList(devices);
+    return found;
+}
+
+int registerDriver() {
+    if (driverRegistered()) return 0;
+    static constexpr wchar_t hardwareId[] = L"Root\\MttVDD\0";
+    const auto devices = SetupDiCreateDeviceInfoList(&displayClass, nullptr);
+    if (devices == INVALID_HANDLE_VALUE) return 1;
+    SP_DEVINFO_DATA device{};
+    device.cbSize = sizeof(device);
+    const BOOL registered = SetupDiCreateDeviceInfoW(devices, L"MTTVDD", &displayClass, nullptr, nullptr,
+        DICD_GENERATE_ID, &device) && SetupDiSetDeviceRegistryPropertyW(devices, &device, SPDRP_HARDWAREID,
+        reinterpret_cast<const BYTE *>(hardwareId), sizeof(hardwareId))
+        && SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devices, &device);
+    SetupDiDestroyDeviceInfoList(devices);
+    return registered ? 0 : 1;
+}
+
+int parkDriver() {
+    MonitorLock lock;
+    if (!lock.acquired()) return 1;
+    virtual_monitors::Topology topology;
+    if (!topology.read(QDC_ONLY_ACTIVE_PATHS)) return 1;
+    std::erase_if(topology.paths, [](const auto &path) {
+        return virtual_monitors::isMttAdapter(path.targetInfo.adapterId);
+    });
+    return !topology.paths.empty() && topology.apply() == ERROR_SUCCESS ? 0 : 1;
+}
+
 int capture(const std::string &id, const fs::path &directory, DWORD parent, unsigned maxWidth,
             unsigned maxHeight, unsigned fps) {
     if (fps < 1 || fps > 120 || maxWidth < 320 || maxHeight < 200 || maxWidth > 3840 || maxHeight > 2160) return 2;
@@ -289,13 +421,17 @@ int capture(const std::string &id, const fs::path &directory, DWORD parent, unsi
     auto refresh = Clock::time_point::min();
     const auto interval = std::chrono::microseconds(1000000 / fps);
     RECT area{};
+    std::string displayKey;
     while (WaitForSingleObject(owner, 0) == WAIT_TIMEOUT && !fs::exists(directory / L"stop")) {
         const auto start = Clock::now();
         if (start >= refresh) {
             const auto available = monitors();
             const auto found = std::find_if(available.begin(), available.end(),
-                [&id](const Monitor &monitor) { return displayId(monitor.name) == id; });
+                [&id, &displayKey](const Monitor &monitor) {
+                    return displayKey.empty() ? displayId(monitor.name) == id : monitorKey(monitor.name) == displayKey;
+                });
             if (found == available.end()) break;
+            if (displayKey.empty()) displayKey = monitorKey(found->name);
             area = found->area;
             refresh = start + std::chrono::milliseconds(500);
         }
@@ -319,6 +455,16 @@ int capture(const std::string &id, const fs::path &directory, DWORD parent, unsi
 int wmain(int argc, wchar_t **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (argc == 2 && std::wstring(argv[1]) == L"--monitors") return list();
+    if (argc == 2 && std::wstring(argv[1]) == L"--has-vdd") return driverRegistered() ? 0 : 1;
+    if (argc == 2 && std::wstring(argv[1]) == L"--register-vdd") return registerDriver();
+    if (argc == 2 && std::wstring(argv[1]) == L"--park-vdd") return parkDriver();
+    if (argc == 4 && std::wstring(argv[1]) == L"--lease-vdd") {
+        try {
+            return lease(fs::path(argv[2]), std::stoul(argv[3]));
+        } catch (const std::exception &) {
+            return 2;
+        }
+    }
     if (argc != 8 || std::wstring(argv[1]) != L"--capture") return 2;
     try {
         const std::wstring id = argv[2];

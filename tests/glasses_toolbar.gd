@@ -106,6 +106,11 @@ func run() -> void:
 	toolbar.activate(toolbar.entries.find_custom(func(entry: Dictionary) -> bool: return entry.id == "performance"))
 	var hidden: bool = not displays.performance_enabled and displays.screen_fps.is_empty()
 
-	var passed := asked and answered and readable and launcher and added and chooses and offered and on_screen and toggled and measured and idle and hidden
-	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added, chooses, offered, on_screen, toggled, measured, idle, hidden])
+	toolbar._open_workspace_tools(4)
+	toolbar.entries.append({"id": "capture_existing", "label": "Capture existing display"})
+	toolbar.activate(toolbar.entries.size() - 1)
+	var existing := toolbar.is_launching() and toolbar.launch_target == -1
+
+	var passed := asked and answered and readable and launcher and added and chooses and offered and on_screen and toggled and measured and idle and hidden and existing
+	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added, chooses, offered, on_screen, toggled, measured, idle, hidden, existing])
 	quit(0 if passed else 1)

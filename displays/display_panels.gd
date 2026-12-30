@@ -5,6 +5,7 @@ signal workspace_action(action: String, index: int)
 signal look_requested(angle: Vector2)
 signal open_app_requested(app: String, label: String)
 signal output_started
+signal native_screen_mode_changed(id: int, resolution: Vector2i, portrait: bool)
 
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const CAPTURE_RATES := [20, 30, 60, 120]
@@ -257,6 +258,20 @@ func close_label(_id: int) -> String:
 
 func screen_size(id: int) -> Vector2i:
 	return screen_sizes.get(id, capture_size)
+
+
+func screen_resolution_choices(_id: int, _portrait: bool) -> Array[Vector2i]:
+	var choices: Array[Vector2i] = []
+	choices.assign(CAPTURE_SIZES)
+	return choices
+
+
+func current_screen_resolution(id: int) -> Vector2i:
+	return screen_size(id)
+
+
+func owns_screen_mode(_id: int) -> bool:
+	return false
 
 
 func can_resize_window(_id: int) -> bool:

@@ -117,6 +117,7 @@ func _ready() -> void:
 	displays.look_requested.connect(_rotate)
 	displays.open_app_requested.connect(_launch_window)
 	displays.output_started.connect(_recenter)
+	displays.native_screen_mode_changed.connect(_save_native_screen_mode)
 	displays.window_title = _window_title
 
 	if displays is LinuxDisplays or displays is AndroidDisplays:
@@ -139,6 +140,8 @@ func _ready() -> void:
 		desktop_screens.get_popup().about_to_popup.connect(_refresh_desktop_screens)
 		_button(header, "Present 3D scene", _present_desktop)
 		_button(header, "Stop output", _stop_desktop_output)
+		if displays is WindowsDisplays:
+			displays.add_driver_controls(header)
 	if displays is AndroidDisplays:
 		header.add_child(displays.trackpad_button)
 
@@ -679,9 +682,11 @@ func _turn_window(index: int) -> void:
 	if index < 0 or index >= panel_ids.size() or not displays.can_turn_window(panel_ids[index]):
 		return
 	var portrait: bool = not workspace.is_portrait(index)
-	window_sources[index]["portrait"] = portrait
-	displays.turn_window(panel_ids[index], portrait)
-	save_timer.start()
+	var id := panel_ids[index]
+	displays.turn_window(id, portrait)
+	if not displays.owns_screen_mode(id):
+		window_sources[index]["portrait"] = portrait
+		save_timer.start()
 
 
 func _set_screen_resolution(id: int, size: Vector2i) -> bool:
@@ -690,9 +695,19 @@ func _set_screen_resolution(id: int, size: Vector2i) -> bool:
 		return false
 	if not displays.resize_window(id, size):
 		return false
-	displays.screen_sizes[id] = size
-	save_timer.start()
+	if not displays.owns_screen_mode(id):
+		displays.screen_sizes[id] = size
+		save_timer.start()
 	return true
+
+
+func _save_native_screen_mode(id: int, resolution: Vector2i, portrait: bool) -> void:
+	var index := panel_ids.find(id)
+	if index >= 0:
+		window_sources[index]["portrait"] = portrait
+		if resolution in DisplayPanels.CAPTURE_SIZES:
+			displays.screen_sizes[id] = resolution
+		save_timer.start()
 
 
 func _driver_tracking_enabled() -> bool:
