@@ -219,12 +219,13 @@ public final class DisplayBridge {
 
     public void startOutput(int id) {
         ui.post(() -> {
-            stopOutputOnUi();
             Display target = manager.getDisplay(id);
             if (target == null || !target.isValid() || !isExternalCandidate(target)) {
                 report("The selected external display is unavailable.");
                 return;
             }
+            if (presentation != null && presentation.getDisplay().getDisplayId() == id) return;
+            stopOutputOnUi();
             Presentation window = new Presentation(activity, target);
             FrameView view = new FrameView(window.getContext());
             window.setContentView(view);
@@ -895,7 +896,7 @@ public final class DisplayBridge {
         private final Matrix transform = new Matrix();
         private final float[] sourceQuad = new float[8];
         private final float[] targetQuad = new float[8];
-        private final java.util.ArrayDeque<int[]> inputEvents = new java.util.ArrayDeque<>();
+        private final ExternalInputQueue inputEvents = new ExternalInputQueue();
         private final java.util.Map<Integer, PanelBitmap> panelBitmaps = new java.util.HashMap<>();
         private Bitmap bitmap;
         private int[] panelIds = new int[0];
@@ -908,37 +909,15 @@ public final class DisplayBridge {
             setFocusableInTouchMode(true);
         }
 
-        private synchronized void enqueueInput(int[] event) {
-            int[] last = inputEvents.peekLast();
-            if (last != null && event[0] == 0 && last[0] == 0) {
-                inputEvents.removeLast();
-            } else if (last != null && event[0] == 2 && last[0] == 2
-                    && event[1] == last[1] && event[2] == last[2]
-                    && Integer.signum(event[4]) == Integer.signum(last[4])) {
-                event[4] = Math.max(-32, Math.min(32, event[4] + inputEvents.removeLast()[4]));
-            }
-            if (inputEvents.size() >= 256) {
-                inputEvents.clear();
-                inputEvents.add(new int[] {4, 0, 0, 0, 0});
-            }
-            inputEvents.add(event);
-        }
-
-        synchronized int[] drainInput() {
-            int[] events = new int[inputEvents.size() * 5];
-            int offset = 0;
-            while (!inputEvents.isEmpty()) {
-                System.arraycopy(inputEvents.remove(), 0, events, offset, 5);
-                offset += 5;
-            }
-            return events;
+        int[] drainInput() {
+            return inputEvents.drain();
         }
 
         private boolean pointer(MotionEvent event, int type, int button, int value) {
             if (!event.isFromSource(InputDevice.SOURCE_MOUSE) || destination.isEmpty()) return false;
             int x = Math.round((event.getX() - destination.left) * 10000 / destination.width());
             int y = Math.round((event.getY() - destination.top) * 10000 / destination.height());
-            enqueueInput(new int[] {type, x, y, button, value});
+            inputEvents.add(new int[] {type, x, y, button, value});
             return true;
         }
 
@@ -962,13 +941,22 @@ public final class DisplayBridge {
                     return pointer(event, 0, 0, 0) || super.onTouchEvent(event);
                 case MotionEvent.ACTION_CANCEL:
                     if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
-                        primaryDown = false;
-                        enqueueInput(new int[] {4, 0, 0, 0, 0});
+                        cancelPointer();
                         return true;
                     }
                     break;
             }
             return super.onTouchEvent(event);
+        }
+
+        private void cancelPointer() {
+            primaryDown = false;
+            inputEvents.add(new int[] {4, 0, 0, 0, 0});
+        }
+
+        @Override public void onWindowFocusChanged(boolean hasWindowFocus) {
+            super.onWindowFocusChanged(hasWindowFocus);
+            if (!hasWindowFocus) cancelPointer();
         }
 
         private boolean primaryButton(MotionEvent event, boolean down) {
@@ -996,7 +984,7 @@ public final class DisplayBridge {
 
         @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
             if (!PanelKeys.supported(keyCode)) return super.onKeyDown(keyCode, event);
-            enqueueInput(new int[] {3, keyCode, event.getUnicodeChar(), event.getMetaState(), event.getRepeatCount()});
+            inputEvents.add(new int[] {3, keyCode, event.getUnicodeChar(), event.getMetaState(), event.getRepeatCount()});
             return true;
         }
 

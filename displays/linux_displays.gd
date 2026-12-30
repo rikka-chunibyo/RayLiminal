@@ -22,7 +22,9 @@ var switch_serial := 0
 var published_input_side: Dictionary = {}
 var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
-var presented_screen_count := 0
+var presented_connector := ""
+var screen_topology: Array[Rect2i] = []
+var physical_connectors: Dictionary = {}
 
 var menu := ColorRect.new()
 var status := Label.new()
@@ -148,16 +150,22 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 
 func open_menu() -> void:
 	screens.clear()
-	for index in range(DisplayServer.get_screen_count()):
-		var size := DisplayServer.screen_get_size(index)
+	_refresh_output_topology()
+	var control_screen := get_window().current_screen
+	var suggested := 0
+	for index in range(screen_topology.size()):
+		if not _can_present(index):
+			continue
+		var size := screen_topology[index].size
+		var item := screens.item_count
 		screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y])
+		screens.set_item_metadata(item, index)
+		if (spatial_output.visible and index == spatial_output.current_screen) or (
+				not spatial_output.visible and screens.get_item_metadata(suggested) == control_screen):
+			suggested = item
 	screens.custom_minimum_size.y = 8 + 28 * clampi(screens.item_count, 1, 4)
 	if screens.item_count > 0:
-		var control_screen := get_window().current_screen
-		var suggested := (control_screen + 1) % screens.item_count
-		if spatial_output.visible:
-			suggested = spatial_output.current_screen
-		screens.select(clampi(suggested, 0, screens.item_count - 1))
+		screens.select(suggested)
 	if setup_pid <= 0:
 		_check_dependencies()
 	menu.show()
@@ -309,20 +317,27 @@ func _present() -> void:
 	var selection := screens.get_selected_items()
 	if selection.is_empty():
 		return
-	var target := selection[0]
-	if target < 0 or target >= DisplayServer.get_screen_count():
+	var target: int = screens.get_item_metadata(selection[0])
+	var original := screen_topology.duplicate()
+	_refresh_output_topology()
+	if original != screen_topology or not _can_present(target):
+		open_menu()
 		return
 	menu.hide()
-	var resolution := DisplayServer.screen_get_size(target)
 	if target != get_window().current_screen:
-		remember_output("linux", {"size": resolution, "index": target})
+		remember_output("linux", {"size": screen_topology[target].size, "connector": _connector(target)})
+	else:
+		remember_output("linux", null)
 	_present_screen(target)
 
 
 func _present_screen(target: int) -> void:
 	presented_screen = _screen_area(target)
-	presented_screen_count = DisplayServer.get_screen_count()
+	presented_connector = _connector(target)
 	spatial_output.present(preview, target)
+	spatial_output.is_input_away = false
+	spatial_output.controls.set_away("")
+	switch_serial += 1
 	if managed_desktop:
 		# The shortcut must work before the first screen is added, because the pointer is already held.
 		_command("shortcuts", 0)
@@ -332,26 +347,89 @@ func _present_screen(target: int) -> void:
 func _restore_output() -> void:
 	if DisplayServer.get_name() == "headless" or menu.visible:
 		return
-	var target: Variant = preferred_output("linux")
-	if not target is Dictionary:
-		return
-	var count := DisplayServer.get_screen_count()
-	var candidates: Array[int] = []
-	var primary := get_window().current_screen
-	for screen in range(count):
-		if screen != primary and DisplayServer.screen_get_size(screen) == target.get("size"):
-			candidates.append(screen)
+	_refresh_output_topology()
 	if spatial_output.visible:
-		var current: int = spatial_output.current_screen
-		if count < presented_screen_count and is_output_lost(presented_screen, _screen_area(current), current in candidates):
-			spatial_output.stop(false)
+		var current := spatial_output.current_screen
+		var candidates := matching_outputs(screen_topology, physical_connectors, presented_connector,
+			presented_screen.size, -1, presented_screen)
+		if candidates.size() == 1:
+			if current != candidates[0] or screen_topology[candidates[0]] != presented_screen:
+				_present_screen(candidates[0])
 		else:
-			presented_screen_count = count
-			return
-	if candidates.size() == 1:
-		_present_screen(candidates[0])
-	elif int(target.get("index", -1)) in candidates:
-		_present_screen(int(target["index"]))
+			spatial_output.stop(false)
+			published_input_side.clear()
+			DirAccess.remove_absolute(OS.get_environment("XDG_RUNTIME_DIR").path_join("rayliminal-spatial-layout.json"))
+		return
+	var target: Variant = preferred_output("linux")
+	if target is Dictionary:
+		var candidates := matching_outputs(screen_topology, physical_connectors,
+			target.get("connector", ""), target.get("size", Vector2i.ZERO), get_window().current_screen)
+		if candidates.size() == 1:
+			_present_screen(candidates[0])
+
+
+func _refresh_output_topology() -> void:
+	var next: Array[Rect2i] = []
+	for index in range(DisplayServer.get_screen_count()):
+		next.append(_screen_area(index))
+	if next == screen_topology:
+		return
+	screen_topology = next
+	physical_connectors.clear()
+	if not managed_desktop:
+		return
+	var response: Array = []
+	if OS.execute("kscreen-doctor", ["-j"], response) != 0:
+		return
+	var report: Variant = JSON.parse_string("".join(response))
+	if report is Dictionary:
+		physical_connectors = classify_connectors(report.get("outputs", []))
+
+
+static func classify_connectors(outputs: Array) -> Dictionary:
+	var connectors := {}
+	for output: Dictionary in outputs:
+		if not output.get("enabled", false) or not output.get("connected", true):
+			continue
+		var offset: Dictionary = output.get("pos", {})
+		if not offset.has("x") or not offset.has("y"):
+			continue
+		var position := Vector2i(int(offset.x), int(offset.y))
+		var name: String = output.get("name", "")
+		if name.begins_with("Virtual-virtual-xdp-"):
+			if not connectors.has(position):
+				connectors[position] = false
+		else:
+			connectors[position] = name
+	return connectors
+
+
+func _can_present(screen: int) -> bool:
+	return screen >= 0 and screen < screen_topology.size() and not physical_connectors.get(screen_topology[screen].position) is bool
+
+
+func _connector(screen: int) -> String:
+	var connector: Variant = physical_connectors.get(screen_topology[screen].position)
+	return connector if connector is String else ""
+
+
+static func matching_outputs(topology: Array[Rect2i], connectors: Dictionary, connector: String,
+		size: Vector2i, exclude: int, previous := Rect2i()) -> Array[int]:
+	var candidates: Array[int] = []
+	for screen in range(topology.size()):
+		var area := topology[screen]
+		var name: Variant = connectors.get(area.position)
+		if screen == exclude or name is bool:
+			continue
+		if not connector.is_empty():
+			if name == connector:
+				candidates.append(screen)
+		elif previous != Rect2i():
+			if area == previous:
+				candidates.append(screen)
+		elif area.size == size:
+			candidates.append(screen)
+	return candidates
 
 
 func _screen_area(screen: int) -> Rect2i:

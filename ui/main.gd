@@ -43,6 +43,10 @@ var status := Label.new()
 var source_names: Array[String] = []
 var desktop_output: SpatialOutput
 var desktop_screens: OptionButton
+var windows_output_key := ""
+var windows_topology: Array[Rect2i] = []
+var windows_output_area := Rect2i()
+var next_windows_poll := 0
 var settings_stack: VBoxContainer
 var windows_view: TextureRect
 var windows_controls: GlassesControls
@@ -128,9 +132,11 @@ func _ready() -> void:
 			desktop_output.always_on_top = true
 			desktop_output.shortcut_closes = true
 			displays.output = desktop_output
+			desktop_output.stopped.connect(func() -> void: windows_output_key = "")
 		desktop_screens = OptionButton.new()
 		header.add_child(desktop_screens)
 		_refresh_desktop_screens()
+		desktop_screens.get_popup().about_to_popup.connect(_refresh_desktop_screens)
 		_button(header, "Present 3D scene", _present_desktop)
 		_button(header, "Stop output", _stop_desktop_output)
 	if displays is AndroidDisplays:
@@ -515,22 +521,44 @@ func _button(row: Container, caption: String, action: Callable) -> Button:
 
 
 func _refresh_desktop_screens() -> void:
-	var previous := desktop_screens.selected
+	var previous := desktop_screens.get_selected_id()
+	var excluded: Array[int] = displays.virtual_output_screens() if displays is WindowsDisplays else []
 	desktop_screens.clear()
+	var current := get_window().current_screen
+	var suggested := 0
 	for index in range(DisplayServer.get_screen_count()):
+		if index in excluded:
+			continue
 		var size := DisplayServer.screen_get_size(index)
-		desktop_screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y])
+		var item := desktop_screens.item_count
+		desktop_screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y], index)
+		desktop_screens.set_item_metadata(item, _desktop_screen_rect(index))
+		if desktop_screens.get_item_id(suggested) == current:
+			suggested = item
 	if desktop_screens.item_count:
-		var fallback := (get_window().current_screen + 1) % desktop_screens.item_count
-		desktop_screens.select(previous if previous in range(desktop_screens.item_count) else fallback)
+		var same := desktop_screens.get_item_index(previous)
+		desktop_screens.select(same if same >= 0 else suggested)
+	desktop_screens.disabled = desktop_screens.item_count == 0
+
+
+func _desktop_screen_rect(index: int) -> Rect2i:
+	return Rect2i(DisplayServer.screen_get_position(index), DisplayServer.screen_get_size(index))
 
 
 func _present_desktop() -> void:
+	var target := desktop_screens.get_selected_id()
+	var original: Variant = desktop_screens.get_selected_metadata()
 	_refresh_desktop_screens()
-	var target := desktop_screens.selected
-	if target < 0:
+	if target < 0 or desktop_screens.get_selected_id() != target or original != _desktop_screen_rect(target):
 		return
 	if displays is WindowsDisplays:
+		windows_output_key = displays.output_key(target)
+	_present_desktop_screen(target)
+
+
+func _present_desktop_screen(target: int) -> void:
+	if displays is WindowsDisplays:
+		windows_output_area = _desktop_screen_rect(target)
 		displays.prepare_output(target)
 		var adapter_name := RenderingServer.get_video_adapter_name()
 		if adapter_name.contains("Microsoft Basic Render Driver") or "--single-window-output" in OS.get_cmdline_user_args():
@@ -577,9 +605,11 @@ func _resize_windows_view() -> void:
 		scene.size = Vector2i(windows_view.size).max(Vector2i(2, 2))
 
 
-func _stop_desktop_output() -> void:
+func _stop_desktop_output(forget := true) -> void:
+	if forget:
+		windows_output_key = ""
 	if windows_view == null or not windows_view.visible:
-		desktop_output.stop()
+		desktop_output.stop(forget)
 		return
 	windows_controls.cancel_drag()
 	windows_controls.close_menu()
@@ -594,7 +624,35 @@ func _stop_desktop_output() -> void:
 	window.mode = windows_mode
 
 
+func _check_windows_output() -> void:
+	var now := Time.get_ticks_msec()
+	if now < next_windows_poll:
+		return
+	next_windows_poll = now + 350
+	var next: Array[Rect2i] = []
+	for screen in range(DisplayServer.get_screen_count()):
+		next.append(_desktop_screen_rect(screen))
+	if next == windows_topology:
+		return
+	windows_topology = next
+	_refresh_desktop_screens()
+	var active: bool = displays.is_output_active()
+	if windows_output_key.is_empty():
+		if active and windows_output_area not in windows_topology:
+			_stop_desktop_output(false)
+		return
+	var target: int = displays.screen_for_output(windows_output_key)
+	if active and target >= 0 and displays.output.current_screen == target and windows_output_area == next[target]:
+		return
+	if active:
+		_stop_desktop_output(false)
+	if target >= 0:
+		_present_desktop_screen(target)
+
+
 func _process(delta: float) -> void:
+	if displays is WindowsDisplays:
+		_check_windows_output()
 	_check_pending_share()
 	_restore_next_app()
 	if _driver_tracking_enabled():

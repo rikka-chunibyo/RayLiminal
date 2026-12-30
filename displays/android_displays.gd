@@ -470,7 +470,10 @@ func _handle_external_input() -> void:
 			output_controls.cancel_drag()
 		else:
 			var position := Vector2(first, second) / 10000.0
+			var release := kind == 1 and fourth == 0
 			if not Rect2(0, 0, 1, 1).has_point(position) and output_controls.dragging == 0:
+				if release:
+					output_controls.click(third, false)
 				continue
 			output_controls.set_cursor(position * output_controls.size)
 			if kind == 1:
@@ -497,6 +500,8 @@ func _process(_delta: float) -> void:
 			output_started.emit()
 			output_controls.reset_pointer.call_deferred()
 		else:
+			output_controls.cancel_drag()
+			output_controls.close_menu()
 			_close_trackpad()
 	if presenting:
 		_handle_external_input()

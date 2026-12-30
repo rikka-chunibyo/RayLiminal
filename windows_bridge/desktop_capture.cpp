@@ -11,6 +11,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <cwctype>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -45,14 +47,72 @@ std::string displayId(const std::wstring &device) {
     return std::string(id.begin(), id.end());
 }
 
+std::set<std::wstring> virtualDisplays() {
+    std::set<std::wstring> virtualSources, physicalSources;
+    UINT32 pathsCount = 0, modesCount = 0;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &pathsCount, &modesCount) != ERROR_SUCCESS) break;
+        std::vector<DISPLAYCONFIG_PATH_INFO> paths(pathsCount);
+        std::vector<DISPLAYCONFIG_MODE_INFO> modes(modesCount);
+        const auto result = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &pathsCount, paths.data(),
+                                               &modesCount, modes.data(), nullptr);
+        if (result == ERROR_INSUFFICIENT_BUFFER) continue;
+        if (result != ERROR_SUCCESS) break;
+        paths.resize(pathsCount);
+        for (const auto &path : paths) {
+            DISPLAYCONFIG_SOURCE_DEVICE_NAME source{};
+            source.header = {DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(source),
+                             path.sourceInfo.adapterId, path.sourceInfo.id};
+            if (DisplayConfigGetDeviceInfo(&source.header) != ERROR_SUCCESS) continue;
+            if (path.targetInfo.outputTechnology == DISPLAYCONFIG_OUTPUT_TECHNOLOGY_INDIRECT_VIRTUAL) {
+                virtualSources.insert(source.viewGdiDeviceName);
+            } else {
+                physicalSources.insert(source.viewGdiDeviceName);
+            }
+        }
+        break;
+    }
+    // A mirrored source can still drive a physical display.
+    for (const auto &source : physicalSources) virtualSources.erase(source);
+    return virtualSources;
+}
+
+bool isKnownVirtualAdapter(const std::wstring &name) {
+    DISPLAY_DEVICEW device{};
+    device.cb = sizeof(device);
+    if (!EnumDisplayDevicesW(name.c_str(), 0, &device, 0)) return false;
+    std::wstring label = device.DeviceString;
+    std::transform(label.begin(), label.end(), label.begin(), [](wchar_t character) {
+        return static_cast<wchar_t>(std::towlower(character));
+    });
+    return label.find(L"virtual display") != std::wstring::npos
+        || label.find(L"virtual monitor") != std::wstring::npos
+        || label.find(L"mtt vdd") != std::wstring::npos;
+}
+
+std::string monitorKey(const std::wstring &name) {
+    DISPLAY_DEVICEW device{};
+    device.cb = sizeof(device);
+    if (!EnumDisplayDevicesW(name.c_str(), 0, &device, EDD_GET_DEVICE_INTERFACE_NAME)) return {};
+    std::string key;
+    for (wchar_t character : std::wstring(device.DeviceID)) {
+        key += std::to_string(static_cast<unsigned>(character)) + '.';
+    }
+    return key;
+}
+
 int list() {
+    const auto virtualSources = virtualDisplays();
     bool first = true;
     std::cout << '[';
     for (const auto &monitor : monitors()) {
         const auto &r = monitor.area;
         std::cout << (first ? "" : ",") << "{\"id\":\"" << displayId(monitor.name) << "\",\"x\":"
                   << r.left << ",\"y\":" << r.top << ",\"width\":" << r.right - r.left
-                  << ",\"height\":" << r.bottom - r.top << '}';
+                  << ",\"height\":" << r.bottom - r.top
+                  << ",\"key\":\"" << monitorKey(monitor.name) << "\""
+                  << ",\"virtual\":" << (virtualSources.count(monitor.name) || isKnownVirtualAdapter(monitor.name)
+                      ? "true" : "false") << '}';
         first = false;
     }
     std::cout << "]\n";

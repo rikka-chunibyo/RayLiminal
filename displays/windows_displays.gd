@@ -54,6 +54,33 @@ func _is_output_monitor(monitor: Dictionary, screen: int) -> bool:
 	return Vector2i(int(monitor.x), int(monitor.y)) == DisplayServer.screen_get_position(screen)
 
 
+func virtual_output_screens() -> Array[int]:
+	var excluded: Array[int] = []
+	for monitor: Dictionary in _monitors():
+		if monitor.get("virtual", false):
+			for screen in range(DisplayServer.get_screen_count()):
+				if _is_output_monitor(monitor, screen):
+					excluded.append(screen)
+	return excluded
+
+
+func output_key(screen: int) -> String:
+	for monitor: Dictionary in _monitors():
+		if not monitor.get("virtual", false) and _is_output_monitor(monitor, screen):
+			return monitor.get("key", "")
+	return ""
+
+
+func screen_for_output(key: String) -> int:
+	for monitor: Dictionary in _monitors():
+		if monitor.get("virtual", false) or monitor.get("key", "") != key:
+			continue
+		for screen in range(DisplayServer.get_screen_count()):
+			if _is_output_monitor(monitor, screen):
+				return screen
+	return -1
+
+
 func app_entries() -> Array:
 	notice = ""
 	var entries := []
