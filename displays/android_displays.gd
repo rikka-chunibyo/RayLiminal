@@ -236,6 +236,10 @@ func app_entries() -> Array:
 	return entries
 
 
+func app_icon_png(app: String) -> PackedByteArray:
+	return java.appIcon(app) if java != null else PackedByteArray()
+
+
 func app_layout_choices() -> PackedStringArray:
 	return [tr("Standard"), tr("Resizable window"), tr("Compact phone layout")]
 

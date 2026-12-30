@@ -3,7 +3,9 @@ extends Control
 
 signal menu_closed
 
-const BUTTONS := ["App", "Layout", "Open app", "Close window", "Recenter", "Window tools"]
+# The same actions also serve the Android trackpad and shortcut handlers.
+enum Action { APP, LAYOUT, OPEN, CLOSE, RECENTER, TOOLS }
+const MENU_ROW := 36.0
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const KEY_ROWS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
 const MINT := Color("#36ecc7")
@@ -21,7 +23,10 @@ var showing_tools := false
 var resolution_target := -1
 var launch_target := -1
 var layout_app := ""
-var layout_buttons: Array[Rect2] = []
+var app_option_buttons: Array[Rect2] = []
+var menu_title := ""
+var tools_target := -1
+var workspace_tools := false
 var looking := false
 var entries: Array = []
 var window_choice: Dictionary = {}
@@ -32,13 +37,14 @@ var search := ""
 var apps: Array = []
 var icons: Dictionary[String, Texture2D] = {}
 var buttons: Array[Rect2] = []
+var dock_actions: Array[int] = []
+var surface_style := StyleBoxFlat.new()
 var title_bars: Array[Dictionary] = []
 var chrome_drag := ""
 var vr_controls := false
 var keyboard_visible := false
 var keyboard_keys: Array[Dictionary] = []
 var app_rows: Array[Rect2] = []
-var pin_buttons: Array[Rect2] = []
 var dragging := 0
 var start_hit := Vector3(0, 0, -1)
 var last_hit := Vector3(0, 0, -1)
@@ -60,6 +66,10 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	resized.connect(queue_redraw)
+	surface_style.bg_color = INK
+	surface_style.border_color = INK.lightened(0.25)
+	surface_style.set_border_width_all(1)
+	surface_style.set_corner_radius_all(9)
 
 
 func _process(_delta: float) -> void:
@@ -114,7 +124,7 @@ func _follow_view() -> void:
 	# Title bars are drawn where the windows appear, so they move with the head too.
 	if not is_instance_valid(camera):
 		return
-	var view: Array = [camera.global_transform, adapter.panel_ids.duplicate(), _close_label()]
+	var view: Array = [camera.global_transform, adapter.panel_ids.duplicate(), adapter.panel_index.call()]
 	for index in adapter.panel_ids.size():
 		var window: Node3D = adapter.workspace.panels[index]
 		if window.visible:
@@ -227,8 +237,9 @@ func click(button: int, pressed: bool) -> void:
 		return
 	if dragging != 0 or button not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
 		return
-	if button == MOUSE_BUTTON_LEFT and _button_at() >= 0:
-		fire_action(_button_at())
+	var action := _button_at()
+	if button == MOUSE_BUTTON_LEFT and action >= 0:
+		fire_action(action)
 		return
 	if keyboard_visible and button == MOUSE_BUTTON_LEFT:
 		for key in keyboard_keys:
@@ -238,14 +249,9 @@ func click(button: int, pressed: bool) -> void:
 	if show_apps:
 		if button == MOUSE_BUTTON_LEFT:
 			if is_launching():
-				for i in range(layout_buttons.size()):
-					if layout_buttons[i].has_point(cursor):
-						_open_app_layout(entries[first_app + i])
-						return
-				for i in range(pin_buttons.size()):
-					if pin_buttons[i].has_point(cursor):
-						adapter.toggle_pinned_app(entries[first_app + i]["id"])
-						set_search(search)
+				for i in range(app_option_buttons.size()):
+					if app_option_buttons[i].has_point(cursor):
+						_open_app_options(entries[first_app + i])
 						return
 			for i in range(app_rows.size()):
 				if app_rows[i].has_point(cursor):
@@ -318,6 +324,9 @@ func close_menu() -> void:
 	resolution_target = -1
 	launch_target = -1
 	layout_app = ""
+	menu_title = ""
+	tools_target = -1
+	workspace_tools = false
 	search = ""
 	menu_closed.emit()
 	queue_redraw()
@@ -365,6 +374,8 @@ func activate(index := -1) -> void:
 	var entry: Dictionary = entries[index]
 	var id: String = entry["id"]
 	if not layout_app.is_empty():
+		if id == "pin":
+			adapter.toggle_pinned_app(layout_app)
 		_return_from_app_layout(entry.get("mode", -1))
 	elif resolution_target >= 0:
 		var target := resolution_target
@@ -376,13 +387,19 @@ func activate(index := -1) -> void:
 	elif not showing_tools or entry.get("share", false):
 		_open_app(entry)
 	else:
+		var panel := tools_target
 		close_menu()
-		var panel: int = adapter.panel_index.call()
 		match id:
+			"workspace": _open_workspace_tools(panel)
+			"window_tools": _open_window_tools(panel)
 			"keyboard": keyboard_visible = not keyboard_visible
 			"resolution": _open_resolution(panel)
 			"open_app": _open_launcher(panel)
 			"switch_app": adapter.switch_app(panel)
+			"delete":
+				var index_on_screen: int = adapter.panel_ids.find(panel)
+				if index_on_screen >= 0:
+					adapter.workspace_action.emit("delete", index_on_screen)
 			_: adapter.workspace_action.emit(id, entry.get("value", adapter.panel_ids.find(panel)))
 
 
@@ -407,6 +424,10 @@ func _menu_key(event: InputEventKey) -> void:
 		KEY_ESCAPE:
 			if not layout_app.is_empty():
 				_return_from_app_layout(-1)
+			elif workspace_tools:
+				var panel := tools_target
+				close_menu()
+				_open_window_tools(panel)
 			elif window_choice.is_empty():
 				close_menu()
 			elif not event.echo:
@@ -416,6 +437,9 @@ func _menu_key(event: InputEventKey) -> void:
 				activate()
 		KEY_UP: _highlight(highlighted - 1)
 		KEY_DOWN: _highlight(highlighted + 1)
+		KEY_RIGHT:
+			if is_launching() and highlighted < entries.size() and _has_app_options():
+				_open_app_options(entries[highlighted])
 		KEY_PAGEUP: _highlight(highlighted - _rows())
 		KEY_PAGEDOWN: _highlight(highlighted + _rows())
 		KEY_BACKSPACE:
@@ -482,10 +506,10 @@ func fire_action(index: int) -> void:
 	var id: int = adapter.panel_index.call()
 	var selected: int = adapter.panel_ids.find(id)
 	match index:
-		0, 1:
-			if arranging != (index == 1):
+		Action.APP, Action.LAYOUT:
+			if arranging != (index == Action.LAYOUT):
 				toggle_mode()
-		2:
+		Action.OPEN:
 			cancel_drag()
 			var opening := not is_launching()
 			close_menu()
@@ -496,42 +520,66 @@ func fire_action(index: int) -> void:
 					_open_launcher(new_screen)
 			elif opening:
 				_open_launcher()
-		3:
+		Action.CLOSE:
 			if selected >= 0:
 				cancel_drag()
 				adapter.workspace_action.emit("delete", selected)
-		4:
+		Action.RECENTER:
 			adapter.workspace_action.emit("recenter", -1)
-		5:
+		Action.TOOLS:
 			cancel_drag()
-			var opening := not showing_tools
+			var opening := not showing_tools or not layout_app.is_empty()
 			close_menu()
-			show_apps = opening
-			showing_tools = opening
-			first_app = 0
-			highlighted = 0
-			entries = [
-				{"id": "maximize", "label": tr("Maximize or restore")},
-				{"id": "profiles", "label": tr("Workspaces")},
-				{"id": "spacing", "label": tr("Increase window spacing"), "value": 1},
-				{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
-				{"id": "reset", "label": tr("Reset layout")},
-			]
-			entries.append_array(adapter.share_entries())
-			if selected >= 0:
-				entries.push_front({"id": "follow", "label": _follow_label(selected)})
-			if adapter.can_resize_window(id):
-				entries.push_front({"id": "resolution", "label": tr("Screen resolution")})
-			if adapter.can_turn_window(id):
-				entries.push_front({"id": "turn", "label": _turn_label(selected)})
-			if adapter.needs_launcher(id):
-				entries.push_front({"id": "switch_app", "label": tr("Switch app")})
-			if adapter.can_open_on_screen(id):
-				var label := "Open app" if adapter.needs_launcher(id) else "Open app on this screen"
-				entries.push_front({"id": "open_app", "label": tr(label)})
-			if vr_controls:
-				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
+			if opening:
+				_open_window_tools(id)
 	queue_redraw()
+
+
+func _open_window_tools(id: int) -> void:
+	var selected: int = adapter.panel_ids.find(id)
+	var title: String = adapter.window_title.call(id) if selected >= 0 else ""
+	_open_tools_menu(id, title if not title.is_empty() else tr("Window tools"))
+	if adapter.can_open_on_screen(id):
+		var label := "Open app" if adapter.needs_launcher(id) else "Open app on this screen"
+		entries.append({"id": "open_app", "label": tr(label)})
+	if adapter.needs_launcher(id):
+		entries.append({"id": "switch_app", "label": tr("Switch app")})
+	if selected >= 0:
+		if adapter.can_resize_window(id):
+			entries.append({"id": "resolution", "label": tr("Screen resolution")})
+		if adapter.can_turn_window(id):
+			entries.append({"id": "turn", "label": _turn_label(selected)})
+		entries.append({"id": "follow", "label": _follow_label(selected)})
+		entries.append({"id": "maximize", "label": tr("Maximize or restore")})
+		entries.append({"id": "delete", "label": tr(adapter.close_label(id))})
+	if vr_controls:
+		entries.append({"id": "keyboard", "label": tr("Keyboard")})
+	entries.append({"id": "workspace", "label": tr("Workspace")})
+	queue_redraw()
+
+
+func _open_workspace_tools(id: int) -> void:
+	_open_tools_menu(id, tr("Workspace"))
+	workspace_tools = true
+	entries = [
+		{"id": "window_tools", "label": tr("Window tools")},
+		{"id": "profiles", "label": tr("Workspaces")},
+		{"id": "spacing", "label": tr("Increase window spacing"), "value": 1},
+		{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
+		{"id": "reset", "label": tr("Reset layout")},
+	]
+	entries.append_array(adapter.share_entries())
+	queue_redraw()
+
+
+func _open_tools_menu(id: int, title: String) -> void:
+	tools_target = id
+	menu_title = title
+	show_apps = true
+	showing_tools = true
+	first_app = 0
+	highlighted = 0
+	entries = []
 
 
 func _open_resolution(id: int) -> void:
@@ -540,11 +588,8 @@ func _open_resolution(id: int) -> void:
 	var index: int = adapter.panel_ids.find(id)
 	if index < 0:
 		return
+	_open_tools_menu(id, tr("Screen resolution"))
 	resolution_target = id
-	show_apps = true
-	showing_tools = true
-	first_app = 0
-	entries = []
 	var active_size: Vector2i = adapter.screen_size(id)
 	var portrait: bool = adapter.workspace.is_portrait(index)
 	for size: Vector2i in adapter.CAPTURE_SIZES:
@@ -557,19 +602,24 @@ func _open_resolution(id: int) -> void:
 	_highlight(highlighted)
 
 
-func _open_app_layout(entry: Dictionary) -> void:
+func _has_app_options() -> bool:
+	return adapter.can_pin_apps() or (launch_target < 0 and not adapter.app_layout_choices().is_empty())
+
+
+func _open_app_options(entry: Dictionary) -> void:
+	_open_tools_menu(-1, entry["label"])
 	layout_app = entry["id"]
-	showing_tools = true
-	var choices: PackedStringArray = adapter.app_layout_choices()
+	var choices: PackedStringArray = adapter.app_layout_choices() if launch_target < 0 else PackedStringArray()
 	var current: int = adapter.app_layout(layout_app)
-	entries = []
 	for mode in choices.size():
 		var caption := choices[mode]
 		if current == mode:
 			caption += " (" + tr("Current") + ")"
 		entries.append({"id": "layout", "label": caption, "mode": mode})
+	if adapter.can_pin_apps():
+		var label := "Unpin" if layout_app in adapter.pinned_apps() else "Pin"
+		entries.append({"id": "pin", "label": tr(label)})
 	entries.append({"id": "cancel", "label": tr("Cancel")})
-	first_app = 0
 	_highlight(current)
 
 
@@ -578,6 +628,7 @@ func _return_from_app_layout(mode: int) -> void:
 	if mode >= 0:
 		adapter.set_app_layout(app, mode)
 	layout_app = ""
+	menu_title = ""
 	showing_tools = false
 	set_search(search)
 	for index in entries.size():
@@ -595,10 +646,6 @@ func _open_launcher(target := -1) -> void:
 	# The keys must arrive here and not in the app that was used last.
 	if OS.get_name() != "Android" and not get_window().has_focus():
 		get_window().grab_focus()
-
-
-func _close_label() -> String:
-	return adapter.close_label(adapter.panel_index.call())
 
 
 func _adjust_panel(index: int, delta: Vector2) -> void:
@@ -632,14 +679,14 @@ func _device_hit(hit: Vector3) -> Vector3:
 func _button_at() -> int:
 	for i in range(buttons.size()):
 		if buttons[i].has_point(cursor):
-			return i
+			return dock_actions[i]
 	return -1
 
 
 func _rows() -> int:
 	if is_launching():
 		return clampi(int((_menu_bottom() - SEARCH_ROW - 20) / APP_ROW), 1, 7)
-	return clampi(int((_menu_bottom() - 32) / 36), 1, 12)
+	return clampi(int((_menu_bottom() - 56) / MENU_ROW), 1, 9)
 
 
 func _menu_bottom() -> float:
@@ -653,52 +700,23 @@ func _key_size() -> float:
 func _draw() -> void:
 	buttons.clear()
 	app_rows.clear()
-	pin_buttons.clear()
-	layout_buttons.clear()
+	dock_actions.clear()
+	app_option_buttons.clear()
 	title_bars.clear()
 	keyboard_keys.clear()
-	if size.x < 1 or size.y < 1:
+	if size.x < 24 or size.y < 52 or not is_instance_valid(adapter):
 		return
 	var font := get_theme_default_font()
 	_draw_titles(font)
 	if keyboard_visible:
 		_draw_keyboard(font)
-	var gap := 3.0
-	var width := minf(840.0, size.x - 12.0)
-	var cell := (width - gap * (BUTTONS.size() - 1)) / BUTTONS.size()
+	var width := minf(600.0, size.x - 12.0)
 	var left := (size.x - width) / 2.0
-	for i in range(BUTTONS.size()):
-		var rect := Rect2(left + i * (cell + gap), size.y - 49, cell, 37)
-		buttons.append(rect)
-		var chosen := i == (1 if arranging else 0) or (show_apps and i == (5 if showing_tools else 2))
-		var enabled: bool = i != 3 or adapter.panel_index.call() in adapter.panel_ids
-		var hover := enabled and rect.has_point(cursor) and started
-		draw_rect(rect, MINT if chosen else (INK.lightened(0.25) if hover else INK))
-		var label: String = tr(_close_label() if i == 3 else adapter.open_label() if i == 2 else BUTTONS[i])
-		draw_string(font, rect.position + Vector2(0, 24), label, HORIZONTAL_ALIGNMENT_CENTER,
-			cell, clampi(int(cell / 6.0), 10, 16), INK if chosen else (TEXT if enabled else QUIET))
+	_draw_dock(font, left, width)
 	if is_launching():
 		_draw_launcher(font)
 	elif show_apps:
-		var count := mini(_rows(), entries.size() - first_app)
-		var app_width := minf(size.x - 20, 460)
-		var menu_left := (size.x - app_width) / 2.0
-		var menu_top := _menu_bottom() - maxi(1, count) * 36
-		if not window_choice.is_empty():
-			var text := tr(str(window_choice.get("heading", "Choose a window")))
-			var height := font.get_multiline_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, app_width - 20, 16).y + 12
-			var heading := Rect2(menu_left, menu_top - height, app_width, height)
-			draw_rect(heading, INK)
-			draw_multiline_string(font, heading.position + Vector2(10, 6 + font.get_ascent(16)), text,
-				HORIZONTAL_ALIGNMENT_LEFT, app_width - 20, 16, -1, TEXT)
-		for i in range(count):
-			var row := Rect2(menu_left, menu_top + i * 36, app_width, 36)
-			app_rows.append(row)
-			draw_rect(row, INK.lightened(0.25) if first_app + i == highlighted else INK)
-			var entry: Dictionary = entries[first_app + i]
-			var label: String = tr(entry["label"]) if entry.get("translate", false) else entry["label"]
-			draw_string(font, row.position + Vector2(10, 23), label,
-				HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 20, 16, TEXT)
+		_draw_menu(font)
 	if not show_apps and not message.is_empty():
 		var height := font.get_multiline_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14).y + 10
 		var banner := Rect2(left, size.y - 53 - height, width, height)
@@ -716,22 +734,61 @@ func _draw() -> void:
 		draw_circle(cursor, 4.0, MINT, true, -1, true)
 
 
+func _draw_dock(font: Font, left: float, width: float) -> void:
+	dock_actions.assign([Action.OPEN, Action.APP if arranging else Action.LAYOUT, Action.RECENTER, Action.TOOLS])
+	var captions := [tr(adapter.open_label()), tr("Layout mode" if arranging else "App mode"),
+		tr("Recenter"), tr("Window tools")]
+	var cell := (width - 12.0) / dock_actions.size()
+	draw_style_box(surface_style, Rect2(left, size.y - 52.0, width, 46.0))
+	var chosen := [show_apps and (is_launching() or not layout_app.is_empty()), arranging,
+		false, showing_tools and layout_app.is_empty()]
+	for i in dock_actions.size():
+		var rect := Rect2(left + 6.0 + i * cell, size.y - 47.0, cell, 36.0)
+		buttons.append(rect)
+		if chosen[i] or (started and rect.has_point(cursor)):
+			draw_rect(rect.grow(-2.0), INK.lightened(0.2))
+		var color := MINT if chosen[i] or i == 0 else TEXT
+		draw_string(font, rect.position + Vector2(0, 24), captions[i],
+			HORIZONTAL_ALIGNMENT_CENTER, cell, clampi(int(cell / 6.5), 10, 16), color)
+
+
+func _draw_menu(font: Font) -> void:
+	var count := mini(_rows(), entries.size() - first_app)
+	var width := minf(size.x - 20, 460)
+	var left := (size.x - width) / 2.0
+	var top := _menu_bottom() - count * MENU_ROW - 6.0
+	var title := menu_title if window_choice.is_empty() else tr(str(window_choice.get("heading", "Choose a window")))
+	var header := font.get_multiline_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, width - 28, 16).y + 14
+	draw_style_box(surface_style, Rect2(left, top - header, width, count * MENU_ROW + header + 6.0))
+	draw_multiline_string(font, Vector2(left + 14.0, top - header + 7.0 + font.get_ascent(16)), title,
+		HORIZONTAL_ALIGNMENT_LEFT, width - 28, 16, -1, MINT)
+	for i in range(count):
+		var row := Rect2(left + 6.0, top + i * MENU_ROW, width - 12.0, MENU_ROW)
+		app_rows.append(row)
+		var active := first_app + i == highlighted
+		if active:
+			draw_rect(row, INK.lightened(0.2))
+		var entry: Dictionary = entries[first_app + i]
+		var label: String = tr(entry["label"]) if entry.get("translate", false) else entry["label"]
+		draw_string(font, row.position + Vector2(8, 23), label,
+			HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 16, 16, TEXT)
+
+
 func _draw_launcher(font: Font) -> void:
 	var count := mini(_rows(), entries.size() - first_app)
 	var width := minf(size.x - 20, 640)
 	var left := (size.x - width) / 2.0
 	var top := _menu_bottom() - maxi(1, count) * APP_ROW
 	var field := Rect2(left, top - SEARCH_ROW, width, SEARCH_ROW)
-	draw_rect(field, INK)
-	draw_line(field.position + Vector2(0, SEARCH_ROW - 1), field.end - Vector2(0, 1), MINT, 2)
-	draw_string(font, field.position + Vector2(16, 34), search if not search.is_empty() else tr("Type to search apps"),
+	draw_style_box(surface_style, Rect2(left, field.position.y - 6, width, field.size.y + maxi(1, count) * APP_ROW + 12))
+	draw_line(field.position + Vector2(12, SEARCH_ROW - 1), field.end - Vector2(12, 1), INK.lightened(0.25), 1)
+	draw_string(font, field.position + Vector2(16, 34), search if not search.is_empty() else tr("Search apps on this screen" if launch_target >= 0 else "Type to search apps"),
 		HORIZONTAL_ALIGNMENT_LEFT, width - 32, 22, TEXT if not search.is_empty() else QUIET)
 	var caret := field.position.x + 12
 	if not search.is_empty():
 		caret += 6 + minf(font.get_string_size(search, HORIZONTAL_ALIGNMENT_LEFT, -1, 22).x, width - 32)
 	draw_line(Vector2(caret, field.position.y + 13), Vector2(caret, field.position.y + 39), MINT, 2)
 	if count == 0:
-		draw_rect(Rect2(left, top, width, APP_ROW), INK)
 		draw_string(font, Vector2(left + 16, top + 31), tr("No launchable apps found") if apps.is_empty() else tr("No app matches"),
 			HORIZONTAL_ALIGNMENT_LEFT, width - 32, 20, QUIET)
 	var can_pin: bool = adapter.can_pin_apps()
@@ -740,50 +797,66 @@ func _draw_launcher(font: Font) -> void:
 	for i in range(count):
 		var row := Rect2(left, top + i * APP_ROW, width, APP_ROW)
 		app_rows.append(row)
-		draw_rect(row, INK.lightened(0.25) if first_app + i == highlighted else INK)
+		if first_app + i == highlighted:
+			draw_rect(row.grow(-4.0), INK.lightened(0.2))
 		var entry: Dictionary = entries[first_app + i]
 		var tile := Rect2(row.position + Vector2(14, 8), Vector2(32, 32))
-		var icon := _app_icon(str(entry.get("icon", "")))
+		var icon := _app_icon(entry)
 		if icon != null:
-			draw_texture_rect(icon, tile, false)
+			var dimensions := icon.get_size()
+			var fitted := dimensions * (tile.size.x / maxf(dimensions.x, dimensions.y))
+			draw_texture_rect(icon, Rect2(tile.get_center() - fitted / 2.0, fitted), false)
 		else:
 			draw_rect(tile, INK.lightened(0.15))
 			draw_string(font, tile.position + Vector2(0, 23), str(entry["label"]).left(1).to_upper(),
 				HORIZONTAL_ALIGNMENT_CENTER, 32, 18, MINT)
-		if can_pin:
-			var pin := Rect2(row.end.x - 64, row.position.y, 64, row.size.y)
-			pin_buttons.append(pin)
-			var is_pinned: bool = entry["id"] in pinned
-			draw_rect(pin, INK.lightened(0.25) if pin.has_point(cursor) else INK)
-			draw_string(font, pin.position + Vector2(0, 30), tr("Unpin" if is_pinned else "Pin"),
-				HORIZONTAL_ALIGNMENT_CENTER, pin.size.x, 16, MINT if is_pinned else TEXT)
 		var label: String = entry["label"]
-		var label_width := width - 76 - (64 if can_pin else 0)
+		var label_width := width - 76
+		if can_pin or not layouts.is_empty():
+			var button := Rect2(row.end.x - 86, row.position.y + 5, 80, row.size.y - 10)
+			app_option_buttons.append(button)
+			if button.has_point(cursor):
+				draw_rect(button, INK.lightened(0.28))
+			draw_string(font, button.position + Vector2(0, 24), tr("Settings"),
+				HORIZONTAL_ALIGNMENT_CENTER, button.size.x, 15, QUIET)
+			label_width -= 82
+		var detail := tr("Pinned") if entry["id"] in pinned else ""
 		if not layouts.is_empty():
-			var button := Rect2(row.end.x - (64 if can_pin else 0) - 88, row.position.y, 88, row.size.y)
-			layout_buttons.append(button)
-			draw_rect(button, INK.lightened(0.25) if button.has_point(cursor) else INK)
-			draw_string(font, button.position + Vector2(0, 30), tr("Layout"),
-				HORIZONTAL_ALIGNMENT_CENTER, button.size.x, 16, TEXT)
-			label_width -= button.size.x
 			var mode: int = adapter.app_layout(entry["id"])
 			if mode > 0 and mode < layouts.size():
-				label += " · " + layouts[mode]
-		draw_string(font, row.position + Vector2(60, 31), label, HORIZONTAL_ALIGNMENT_LEFT, label_width, 20, TEXT)
+				detail = layouts[mode] if detail.is_empty() else detail + " · " + layouts[mode]
+		var text_y := 31.0 if detail.is_empty() else 20.0
+		draw_string(font, row.position + Vector2(60, text_y), label,
+			HORIZONTAL_ALIGNMENT_LEFT, label_width, 18, TEXT)
+		if not detail.is_empty():
+			draw_string(font, row.position + Vector2(60, 38), detail,
+				HORIZONTAL_ALIGNMENT_LEFT, label_width, 13, QUIET)
 
 
-func _app_icon(path: String) -> Texture2D:
-	if path.is_empty():
-		return null
-	if not icons.has(path):
-		# Only visible rows get here, so at most a few pictures load at once.
-		var picture := Image.load_from_file(path)
-		if picture != null and not picture.is_empty():
-			picture.resize(64, 64, Image.INTERPOLATE_LANCZOS)
-			icons[path] = ImageTexture.create_from_image(picture)
+func _app_icon(entry: Dictionary) -> Texture2D:
+	var path := str(entry.get("icon", ""))
+	var app := str(entry["id"])
+	var key := ("app:" + app) if path.is_empty() else ("file:" + path)
+	if not icons.has(key):
+		# Only visible rows request icons. Cache missing icons too.
+		var picture: Image
+		if path.is_empty():
+			var png: PackedByteArray = adapter.app_icon_png(app)
+			if not png.is_empty():
+				picture = Image.new()
+				if picture.load_png_from_buffer(png) != OK:
+					picture = null
 		else:
-			icons[path] = null
-	return icons[path]
+			picture = Image.load_from_file(path)
+		if picture != null and not picture.is_empty():
+			var edge := maxi(picture.get_width(), picture.get_height())
+			if edge > 64:
+				var dimensions := Vector2(picture.get_size()) * (64.0 / edge)
+				picture.resize(maxi(1, roundi(dimensions.x)), maxi(1, roundi(dimensions.y)), Image.INTERPOLATE_LANCZOS)
+			icons[key] = ImageTexture.create_from_image(picture)
+		else:
+			icons[key] = null
+	return icons[key]
 
 
 func show_routed_cursor(point: Vector2) -> void:
@@ -834,6 +907,8 @@ func _draw_titles(font: Font) -> void:
 			"depth": depths[i]})
 		draw_set_transform_matrix(frame)
 		draw_rect(title, INK)
+		if adapter.panel_ids[i] == adapter.panel_index.call():
+			draw_line(title.position + Vector2(0, 24), title.end, MINT, 1.0)
 		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
 			HORIZONTAL_ALIGNMENT_LEFT, follow.position.x - 10 - turn.size.x, 14, TEXT)
 		var following: bool = adapter.workspace.followed() == i

@@ -851,3 +851,15 @@ msgstr "在此屏幕打开应用"
 
 msgid "This screen is unavailable."
 msgstr "此屏幕不可用。"
+
+msgid "Layout mode"
+msgstr "布局模式"
+
+msgid "App mode"
+msgstr "应用模式"
+
+msgid "Search apps on this screen"
+msgstr "在此屏幕搜索应用"
+
+msgid "Pinned"
+msgstr "已固定"

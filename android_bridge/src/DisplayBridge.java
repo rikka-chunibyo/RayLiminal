@@ -15,6 +15,7 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
@@ -37,6 +38,7 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -169,6 +171,34 @@ public final class DisplayBridge {
                 .sorted(java.util.Map.Entry.<String, String>comparingByValue(String.CASE_INSENSITIVE_ORDER)
                         .thenComparing(java.util.Map.Entry.comparingByKey()))
                 .map(app -> app.getKey() + ":" + app.getValue()).toArray(String[]::new);
+    }
+
+    public byte[] appIcon(String packageName) {
+        PackageManager packages = activity.getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setPackage(packageName);
+        try {
+            java.util.List<ResolveInfo> entries = packages.queryIntentActivities(launcher, 0);
+            if (entries.isEmpty()) return new byte[0];
+            Drawable icon = entries.get(0).loadIcon(packages);
+            if (icon == null) return new byte[0];
+            int edge = 64;
+            int sourceWidth = Math.max(icon.getIntrinsicWidth(), 1);
+            int sourceHeight = Math.max(icon.getIntrinsicHeight(), 1);
+            float scale = edge / (float) Math.max(sourceWidth, sourceHeight);
+            int width = Math.max(1, Math.round(sourceWidth * scale));
+            int height = Math.max(1, Math.round(sourceHeight * scale));
+            int left = (edge - width) / 2;
+            int top = (edge - height) / 2;
+            Bitmap bitmap = Bitmap.createBitmap(edge, edge, Bitmap.Config.ARGB_8888);
+            icon.setBounds(left, top, left + width, top + height);
+            icon.draw(new Canvas(bitmap));
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            return bitmap.compress(Bitmap.CompressFormat.PNG, 100, png) ? png.toByteArray() : new byte[0];
+        } catch (RuntimeException error) {
+            // The app can disappear or its launcher resources can be unavailable.
+            return new byte[0];
+        }
     }
 
     public String[] externalDisplays() {

@@ -111,6 +111,10 @@ func app_entries() -> Array:
 	return []
 
 
+func app_icon_png(_app: String) -> PackedByteArray:
+	return PackedByteArray()
+
+
 ## Screens are empty at first. A desktop that can use them opens apps there with its own launcher.
 func adds_screens() -> bool:
 	return false

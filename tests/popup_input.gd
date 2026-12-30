@@ -16,8 +16,9 @@ class Displays extends LinuxDisplays:
 	func can_turn_window(_id: int) -> bool:
 		return true
 
-	func _command(action: String, index: int, _values: Dictionary = {}) -> void:
+	func _command(action: String, index: int, _values: Dictionary = {}) -> bool:
 		sent.append([action, index])
+		return true
 
 
 var failures: Array[String] = []
@@ -200,7 +201,7 @@ func run() -> void:
 	click(middle)
 	await process_frame
 	check("layout mode is explained", controls.message.begins_with("Layout mode is on"))
-	click(controls.buttons[0].get_center())
+	click(controls.buttons[1].get_center())
 
 	await process_frame
 	var bar: Dictionary = controls.title_bars[0]

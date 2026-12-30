@@ -8,6 +8,15 @@ const Workspace = preload("res://spatial/spatial_workspace.gd")
 class Bridge:
 	var launched: Array = []
 	var appended: Array = []
+	var icon_requests: Array[String] = []
+
+	func appIcon(app: String) -> PackedByteArray:
+		icon_requests.append(app)
+		if app != "test.discord":
+			return PackedByteArray()
+		var image := Image.create_empty(64, 64, false, Image.FORMAT_RGBA8)
+		image.fill(Color.MEDIUM_PURPLE)
+		return image.save_png_to_buffer()
 
 	func launchApp(id: int, app: String, width: int, height: int, _fps: int, mode: int) -> void:
 		launched.append([id, app, width, height, mode])
@@ -68,9 +77,13 @@ func run() -> void:
 	await process_frame
 	await process_frame
 
-	var found := toolbar.layout_buttons.size() == 2
+	var icon: Texture2D = toolbar._app_icon({"id": "test.discord"})
+	var fallback: Texture2D = toolbar._app_icon({"id": "test.notes"})
+	var icons_work := icon != null and icon.get_size() == Vector2(64, 64) and fallback == null \
+		and bridge.icon_requests == ["test.discord", "test.notes"]
+	var found := toolbar.app_option_buttons.size() == 2
 	if found:
-		toolbar.set_cursor(toolbar.layout_buttons[0].get_center())
+		toolbar.set_cursor(toolbar.app_option_buttons[0].get_center())
 		toolbar.click(MOUSE_BUTTON_LEFT, true)
 		toolbar.activate(2)
 	displays.launch_app_panel(1, "test.discord")
@@ -86,9 +99,9 @@ func run() -> void:
 		toolbar.set_search("Notes")
 		toolbar.activate()
 	var attached := bridge.appended == [[20, "test.notes"]]
-	var ok := found and per_app and attached
-	print("Per-app layouts and an existing screen’s launcher: ",
-		"passed" if ok else [found, per_app, attached])
+	var ok := found and per_app and attached and icons_work
+	print("Per-app layouts, icons, and an existing screen’s launcher: ",
+		"passed" if ok else [found, per_app, attached, icons_work])
 	toolbar.free()
 	displays.workspace.free()
 	displays.pad.hold.free()

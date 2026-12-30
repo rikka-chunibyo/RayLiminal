@@ -105,8 +105,15 @@ func run() -> void:
 		return toolbar.keyboard_keys.all(func(key: Dictionary) -> bool: return not row.intersects(key["rect"])))
 	press(KEY_ESCAPE)
 	toolbar.fire_action(5)
+	var tools: Array = toolbar.entries.map(func(entry: Dictionary) -> String: return entry["id"])
+	checks["four controls in the dock"] = toolbar.buttons.size() == 4
+	checks["empty workspace hides window actions"] = not tools.has("maximize") and not tools.has("delete")
+	toolbar.activate(tools.find("workspace"))
+	press(KEY_ESCAPE)
+	checks["escape returns from workspace tools"] = labels().has("Workspace")
+	toolbar.activate(tools.find("workspace"))
 	toolbar.activate(toolbar.entries.size() - 1)
-	checks["sharing is in window tools"] = opened[-1] == "share" and not toolbar.show_apps and not toolbar.keyboard_visible
+	checks["sharing is in workspace tools"] = opened[-1] == "share" and not toolbar.show_apps and not toolbar.keyboard_visible
 	checks["nothing leaked"] = displays.leaked == 1
 
 	displays.panel_ids = [7]
