@@ -6,6 +6,7 @@ import android.view.InputDevice;
 import android.view.InputEvent;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
@@ -50,6 +51,40 @@ final class PanelKeys {
         return true;
     }
 
+    void tap(int displayId, int x, int y) throws ReflectiveOperationException {
+        prepare();
+        long now = SystemClock.uptimeMillis();
+        for (int action : new int[] {MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(now, SystemClock.uptimeMillis(), action, x, y, 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            try {
+                send(displayId, event);
+            } finally {
+                event.recycle();
+            }
+        }
+    }
+
+    void scroll(int displayId, int x, int y, int steps) throws ReflectiveOperationException {
+        prepare();
+        var pointer = new MotionEvent.PointerProperties();
+        pointer.id = 0;
+        pointer.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+        var position = new MotionEvent.PointerCoords();
+        position.x = x;
+        position.y = y;
+        position.setAxisValue(MotionEvent.AXIS_VSCROLL, steps);
+        long now = SystemClock.uptimeMillis();
+        MotionEvent event = MotionEvent.obtain(now, now, MotionEvent.ACTION_SCROLL, 1,
+                new MotionEvent.PointerProperties[] {pointer}, new MotionEvent.PointerCoords[] {position},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+        try {
+            send(displayId, event);
+        } finally {
+            event.recycle();
+        }
+    }
+
     private void prepare() throws ReflectiveOperationException {
         if (manager != null) return;
         String type = Build.VERSION.SDK_INT >= 34 ? "InputManagerGlobal" : "InputManager";
@@ -62,10 +97,10 @@ final class PanelKeys {
         manager = instance;
     }
 
-    private void send(int displayId, KeyEvent event) throws ReflectiveOperationException {
+    private void send(int displayId, InputEvent event) throws ReflectiveOperationException {
         setDisplay.invoke(event, displayId);
         if (!(boolean) inject.invoke(manager, event, INJECT_WAIT_FOR_RESULT)) {
-            throw new IllegalStateException("Android rejected keyboard input on the virtual display.");
+            throw new IllegalStateException("Android rejected input on the virtual display.");
         }
     }
 

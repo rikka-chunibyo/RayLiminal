@@ -262,6 +262,10 @@ func finish_output_gesture(_start: Vector3, finish: Vector3, button: int, _durat
 	output_pointer(finish, button, false)
 
 
+func wheel_output(hit: Vector3, steps: int) -> void:
+	scroll_output(hit, steps)
+
+
 func scroll_output(hit: Vector3, steps: int) -> void:
 	for i in range(absi(steps)):
 		output_pointer(hit, MOUSE_BUTTON_WHEEL_UP if steps > 0 else MOUSE_BUTTON_WHEEL_DOWN, true)

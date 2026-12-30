@@ -470,7 +470,7 @@ func _select_window(id: String) -> void:
 	queue_redraw()
 
 
-func scroll(steps: int, depth := false) -> void:
+func scroll(steps: int, depth := false, mouse_wheel := false) -> void:
 	if show_apps:
 		first_app = clampi(first_app - steps, 0, maxi(0, entries.size() - _rows()))
 		highlighted = clampi(highlighted, first_app, first_app + _rows() - 1)
@@ -488,7 +488,10 @@ func scroll(steps: int, depth := false) -> void:
 	var hit := _device_hit(_hit())
 	if hit.z >= 0 and adapter.is_live_panel(int(hit.z)):
 		adapter.workspace_action.emit("select", adapter.panel_ids.find(int(hit.z)))
-		adapter.scroll_output(hit, steps)
+		if mouse_wheel:
+			adapter.wheel_output(hit, steps)
+		else:
+			adapter.scroll_output(hit, steps)
 
 
 func toggle_mode() -> void:

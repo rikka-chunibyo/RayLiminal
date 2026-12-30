@@ -125,7 +125,7 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(13).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(14).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
         Shizuku.addBinderDeadListener(binderDead);
         Shizuku.addBinderReceivedListenerSticky(binderReceived);
@@ -655,6 +655,10 @@ public final class DisplayBridge {
         sendInput(index, (owner, id) -> owner.touch(index, id, x, y, ex, ey, duration));
     }
 
+    public void panelScroll(int index, int x, int y, int steps) {
+        sendInput(index, (owner, id) -> owner.scroll(index, id, x, y, steps));
+    }
+
     public void panelKey(int index, int key, int modifiers) {
         sendInput(index, (owner, id) -> owner.key(index, id, key, modifiers));
     }
@@ -905,8 +909,13 @@ public final class DisplayBridge {
         }
 
         private synchronized void enqueueInput(int[] event) {
-            if (event[0] == 0 && !inputEvents.isEmpty() && inputEvents.getLast()[0] == 0) {
+            int[] last = inputEvents.peekLast();
+            if (last != null && event[0] == 0 && last[0] == 0) {
                 inputEvents.removeLast();
+            } else if (last != null && event[0] == 2 && last[0] == 2
+                    && event[1] == last[1] && event[2] == last[2]
+                    && Integer.signum(event[4]) == Integer.signum(last[4])) {
+                event[4] = Math.max(-32, Math.min(32, event[4] + inputEvents.removeLast()[4]));
             }
             if (inputEvents.size() >= 256) {
                 inputEvents.clear();

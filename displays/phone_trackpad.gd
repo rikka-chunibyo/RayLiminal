@@ -25,7 +25,7 @@ func _gui_input(event: InputEvent) -> void:
 		if event is InputEventMouseButton:
 			if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 				if event.pressed:
-					controls.scroll(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+					controls.scroll(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1, false, true)
 			else:
 				controls.click(event.button_index, event.pressed)
 		accept_event()

@@ -10,5 +10,6 @@ interface IPanelService {
     String typeText(int index, int displayId, String text, boolean enter) = 6;
     String setPhonePanelBlanked(boolean blank, int outputDisplayId) = 7;
     void resizePanel(int index, int displayId, in Surface surface, int width, int height) = 8;
+    String scroll(int index, int displayId, int x, int y, int steps) = 9;
     void destroy() = 16777114;
 }

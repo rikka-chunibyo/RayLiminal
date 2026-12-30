@@ -199,10 +199,37 @@ public final class PanelService extends IPanelService.Stub {
         android.util.Size size = sizes.get(index);
         if (!inside(x, y, size) || !inside(endX, endY, size)) return "Touch is outside the virtual display.";
         if (Math.abs(x - endX) + Math.abs(y - endY) < 4 && duration < 450) {
-            return input(displayId, "tap", Integer.toString(x), Integer.toString(y));
+            long token = Binder.clearCallingIdentity();
+            try {
+                keys.tap(displayId, x, y);
+                return "";
+            } catch (NoSuchMethodException | ClassNotFoundException error) {
+                return input(displayId, "tap", Integer.toString(x), Integer.toString(y));
+            } catch (Exception error) {
+                return PanelKeys.failure(error);
+            } finally {
+                Binder.restoreCallingIdentity(token);
+            }
         }
         return input(displayId, "swipe", Integer.toString(x), Integer.toString(y),
                 Integer.toString(endX), Integer.toString(endY), Integer.toString(Math.max(100, Math.min(800, duration))));
+    }
+
+    @Override public synchronized String scroll(int index, int displayId, int x, int y, int steps) {
+        enforceCaller();
+        display(index, displayId);
+        if (!inside(x, y, sizes.get(index)) || steps == 0 || steps < -32 || steps > 32) {
+            return "Invalid mouse wheel event.";
+        }
+        long token = Binder.clearCallingIdentity();
+        try {
+            keys.scroll(displayId, x, y, steps);
+            return "";
+        } catch (Exception error) {
+            return PanelKeys.failure(error);
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
     }
 
     @Override public synchronized String key(int index, int displayId, int keyCode, int modifiers) {

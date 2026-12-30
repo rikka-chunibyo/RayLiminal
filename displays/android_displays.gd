@@ -328,6 +328,12 @@ func finish_output_gesture(start: Vector3, finish: Vector3, button: int, duratio
 		send_gesture(start, start, 500)
 
 
+func wheel_output(hit: Vector3, steps: int) -> void:
+	var id := int(hit.z)
+	var pixel := panel_pixel(hit, _panel_size(id))
+	java.panelScroll(id, pixel.x, pixel.y, clampi(steps, -32, 32))
+
+
 func scroll_output(hit: Vector3, steps: int) -> void:
 	var start := Vector3(hit.x, 0.5, hit.z)
 	var finish := Vector3(hit.x, clampf(0.5 + steps * 0.12, 0.1, 0.9), hit.z)
@@ -470,7 +476,7 @@ func _handle_external_input() -> void:
 			if kind == 1:
 				output_controls.click(third, fourth == 1)
 			elif kind == 2:
-				output_controls.scroll(fourth)
+				output_controls.scroll(fourth, false, true)
 
 
 func _panel_size(id: int) -> Vector2i:
@@ -482,15 +488,6 @@ func _process(_delta: float) -> void:
 	_restore_output()
 	if menu.visible:
 		status.text = output_status()
-	for index: int in captured.keys():
-		if not java.isPanelActive(index):
-			restore_texture(index)
-	for index in java.activePanels():
-		if not java.isPanelActive(index):
-			continue
-		var pixels: Variant = java.pollPanelFrame(index)
-		if pixels != null:
-			upload_frame(index, pixels, _panel_size(index))
 	var presenting: bool = java.isPresenting()
 	if presenting != output_was_active:
 		output_was_active = presenting
@@ -503,6 +500,16 @@ func _process(_delta: float) -> void:
 			_close_trackpad()
 	if presenting:
 		_handle_external_input()
+	for index: int in captured.keys():
+		if not java.isPanelActive(index):
+			restore_texture(index)
+	for index in java.activePanels():
+		if not java.isPanelActive(index):
+			continue
+		var pixels: Variant = java.pollPanelFrame(index)
+		if pixels != null:
+			upload_frame(index, pixels, _panel_size(index))
+	if presenting:
 		close_window_button.disabled = panel_index.call() not in panel_ids
 		typing.placeholder_text = "Search apps" if output_controls.is_launching() else "Type into selected app"
 		var image := preview.get_texture().get_image()
