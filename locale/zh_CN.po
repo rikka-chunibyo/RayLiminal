@@ -824,3 +824,15 @@ msgstr "重置快捷键"
 
 msgid "Show preview"
 msgstr "显示预览"
+
+msgid "Screen resolution"
+msgstr "屏幕分辨率"
+
+msgid "Current"
+msgstr "当前"
+
+msgid "Default resolution for new screens"
+msgstr "新屏幕使用的分辨率"
+
+msgid "Could not change this screen's resolution."
+msgstr "无法设置此屏幕的分辨率。"

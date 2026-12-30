@@ -6,8 +6,9 @@ interface IPanelService {
     void releasePanel(int index, int displayId) = 2;
     String launch(int index, int displayId, String packageName) = 3;
     String touch(int index, int displayId, int x, int y, int endX, int endY, int duration) = 4;
-    String key(int index, int displayId, int keyCode) = 5;
-    String typeText(int index, int displayId, String text) = 6;
+    String key(int index, int displayId, int keyCode, int modifiers) = 5;
+    String typeText(int index, int displayId, String text, boolean enter) = 6;
     String setPhonePanelBlanked(boolean blank, int outputDisplayId) = 7;
+    void resizePanel(int index, int displayId, in Surface surface, int width, int height) = 8;
     void destroy() = 16777114;
 }

@@ -23,6 +23,10 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.view.Display;
 import android.view.Gravity;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -114,7 +118,7 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(8).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(11).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
         Shizuku.addBinderDeadListener(binderDead);
         Shizuku.addBinderReceivedListenerSticky(binderReceived);
@@ -201,6 +205,7 @@ public final class DisplayBridge {
             });
             try {
                 window.show();
+                view.requestFocus();
                 presentation = window;
                 output = view;
                 report("Presenting on %s", target.getName());
@@ -475,6 +480,69 @@ public final class DisplayBridge {
         });
     }
 
+    public boolean canResizePanel(int index) {
+        return isAppPanel(index) && !pending.contains(index);
+    }
+
+    public boolean resizePanel(int index, int width, int height) {
+        Slot previous = slots.get(index);
+        if (previous == null || previous.owner == null || !pending.add(index)) return false;
+        ui.post(() -> resizeOnUi(index, previous, width, height));
+        return true;
+    }
+
+    private void resizeOnUi(int index, Slot previous, int width, int height) {
+        IPanelService owner = previous.owner;
+        if (closed || owner == null || owner != helper || slots.get(index) != previous
+                || (previous.width == width && previous.height == height)) {
+            finishResize(index);
+            return;
+        }
+        Slot next = new Slot();
+        next.width = width;
+        next.height = height;
+        next.fps = previous.fps;
+        next.displayId = previous.displayId;
+        next.owner = owner;
+        try {
+            next.reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 3);
+            next.reader.setOnImageAvailableListener(reader -> readFrame(next, reader), ui);
+        } catch (RuntimeException error) {
+            releasePanel(next);
+            report("Could not resize app: %s", describe(error));
+            finishResize(index);
+            return;
+        }
+        Surface surface = next.reader.getSurface();
+        calls.execute(() -> {
+            String failure = "";
+            try {
+                owner.resizePanel(index, next.displayId, surface, width, height);
+            } catch (Exception error) {
+                failure = describe(error);
+            }
+            String result = failure;
+            ui.post(() -> {
+                if (!closed && owner == helper && slots.get(index) == previous && result.isEmpty()) {
+                    slots.put(index, next);
+                    releasePanel(previous);
+                } else {
+                    releasePanel(next);
+                    if (!closed && !result.isEmpty()) report("Could not resize app: %s", result);
+                }
+                finishResize(index);
+            });
+        });
+    }
+
+    private void finishResize(int index) {
+        pending.remove(index);
+        if (stopAfterLaunch.remove(index)) {
+            Slot slot = slots.remove(index);
+            if (slot != null) releasePanel(index, slot);
+        }
+    }
+
     public boolean hasLaunchFailed(int index) {
         return failed.contains(index);
     }
@@ -488,12 +556,17 @@ public final class DisplayBridge {
         sendInput(index, (owner, id) -> owner.touch(index, id, x, y, ex, ey, duration));
     }
 
-    public void panelKey(int index, int key) {
-        sendInput(index, (owner, id) -> owner.key(index, id, key));
+    public void panelKey(int index, int key, int modifiers) {
+        sendInput(index, (owner, id) -> owner.key(index, id, key, modifiers));
     }
 
-    public void panelText(int index, String text) {
-        sendInput(index, (owner, id) -> owner.typeText(index, id, text));
+    public void panelText(int index, String text, boolean enter) {
+        sendInput(index, (owner, id) -> owner.typeText(index, id, text, enter));
+    }
+
+    public int[] pollOutputInput() {
+        FrameView view = output;
+        return view == null ? new int[0] : view.drainInput();
     }
 
     private interface PanelInput {
@@ -689,14 +762,104 @@ public final class DisplayBridge {
         private final Matrix transform = new Matrix();
         private final float[] sourceQuad = new float[8];
         private final float[] targetQuad = new float[8];
+        private final java.util.ArrayDeque<int[]> inputEvents = new java.util.ArrayDeque<>();
         private final java.util.Map<Integer, PanelBitmap> panelBitmaps = new java.util.HashMap<>();
         private Bitmap bitmap;
         private int[] panelIds = new int[0];
         private float[] corners = new float[0];
         private long sceneReceivedAt;
+        private boolean primaryDown;
 
         FrameView(Context context) {
             super(context);
+            setFocusableInTouchMode(true);
+        }
+
+        private synchronized void enqueueInput(int[] event) {
+            if (event[0] == 0 && !inputEvents.isEmpty() && inputEvents.getLast()[0] == 0) {
+                inputEvents.removeLast();
+            }
+            if (inputEvents.size() >= 256) {
+                inputEvents.clear();
+                inputEvents.add(new int[] {4, 0, 0, 0, 0});
+            }
+            inputEvents.add(event);
+        }
+
+        synchronized int[] drainInput() {
+            int[] events = new int[inputEvents.size() * 5];
+            int offset = 0;
+            while (!inputEvents.isEmpty()) {
+                System.arraycopy(inputEvents.remove(), 0, events, offset, 5);
+                offset += 5;
+            }
+            return events;
+        }
+
+        private boolean pointer(MotionEvent event, int type, int button, int value) {
+            if (!event.isFromSource(InputDevice.SOURCE_MOUSE) || destination.isEmpty()) return false;
+            int x = Math.round((event.getX() - destination.left) * 10000 / destination.width());
+            int y = Math.round((event.getY() - destination.top) * 10000 / destination.height());
+            enqueueInput(new int[] {type, x, y, button, value});
+            return true;
+        }
+
+        @Override public boolean onHoverEvent(MotionEvent event) {
+            if (event.getActionMasked() == MotionEvent.ACTION_HOVER_MOVE && pointer(event, 0, 0, 0)) return true;
+            return super.onHoverEvent(event);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                        if ((event.getButtonState() & MotionEvent.BUTTON_PRIMARY) != 0) primaryButton(event, true);
+                        return true;
+                    }
+                    break;
+                case MotionEvent.ACTION_UP:
+                    if (primaryButton(event, false)) return true;
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    return pointer(event, 0, 0, 0) || super.onTouchEvent(event);
+                case MotionEvent.ACTION_CANCEL:
+                    if (event.isFromSource(InputDevice.SOURCE_MOUSE)) {
+                        primaryDown = false;
+                        enqueueInput(new int[] {4, 0, 0, 0, 0});
+                        return true;
+                    }
+                    break;
+            }
+            return super.onTouchEvent(event);
+        }
+
+        private boolean primaryButton(MotionEvent event, boolean down) {
+            if (!event.isFromSource(InputDevice.SOURCE_MOUSE)) return false;
+            if (primaryDown != down && pointer(event, 1, 1, down ? 1 : 0)) primaryDown = down;
+            return true;
+        }
+
+        @Override public boolean onGenericMotionEvent(MotionEvent event) {
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_SCROLL) {
+                float amount = event.getAxisValue(MotionEvent.AXIS_VSCROLL);
+                if (amount != 0 && pointer(event, 2, 0, amount > 0 ? 1 : -1)) return true;
+            } else if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) {
+                int button = event.getActionButton();
+                if (button == MotionEvent.BUTTON_TERTIARY) button = 3;
+                if (button == MotionEvent.BUTTON_PRIMARY && primaryButton(event, action == MotionEvent.ACTION_BUTTON_PRESS)) {
+                    return true;
+                }
+                if ((button == 2 || button == 3)
+                        && pointer(event, 1, button, action == MotionEvent.ACTION_BUTTON_PRESS ? 1 : 0)) return true;
+            }
+            return super.onGenericMotionEvent(event);
+        }
+
+        @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+            if (!PanelKeys.supported(keyCode)) return super.onKeyDown(keyCode, event);
+            enqueueInput(new int[] {3, keyCode, event.getUnicodeChar(), event.getMetaState(), event.getRepeatCount()});
+            return true;
         }
 
         void submit(Frame frame) {

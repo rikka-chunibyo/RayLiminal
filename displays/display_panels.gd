@@ -15,6 +15,7 @@ const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 const SCREEN := "rayliminal:screen"
 var capture_size := Vector2i(1920, 1080)
 var capture_rate := DEFAULT_RATE
+var screen_sizes: Dictionary[int, Vector2i] = {}
 var vr_input := false
 var output_preferences := ConfigFile.new()
 var shortcuts: Dictionary = DEFAULT_SHORTCUTS.duplicate()
@@ -24,6 +25,7 @@ var panel_ids: Array[int] = []
 var preview: SubViewport
 var panel_index: Callable
 var window_title: Callable
+var change_screen_resolution: Callable
 var apply_frame: Callable
 var restore_panel: Callable
 var captured: Dictionary[int, ImageTexture] = {}
@@ -55,10 +57,15 @@ static func saved_rate(preferences: ConfigFile) -> int:
 
 
 ## The window gets the given ratio of width to height, or else that of the picture.
-func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i, ratio := 0.0) -> void:
+func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i, ratio := 0.0, limit := Vector2i.ZERO) -> void:
 	if index not in panel_ids or pixels.size() != size.x * size.y * 4:
 		return
 	var image := Image.create_from_data(size.x, size.y, false, Image.FORMAT_RGBA8, pixels)
+	if limit != Vector2i.ZERO:
+		var scale := minf(1.0, sqrt(float(limit.x * limit.y) / (size.x * size.y)))
+		if scale < 1.0:
+			size = Vector2i(Vector2(size) * scale)
+			image.resize(size.x, size.y, Image.INTERPOLATE_BILINEAR)
 	if not captured.has(index) or captured[index].get_size() != Vector2(size):
 		captured[index] = ImageTexture.create_from_image(image)
 	else:
@@ -189,8 +196,26 @@ func close_label(_id: int) -> String:
 	return "Close window"
 
 
+func screen_size(id: int) -> Vector2i:
+	return screen_sizes.get(id, capture_size)
+
+
+func can_resize_window(_id: int) -> bool:
+	return false
+
+
+func resize_window(_id: int, _size: Vector2i) -> bool:
+	return false
+
+
 func launch_app_panel(_id: int, _app: String) -> void:
 	pass
+
+
+func restore_app_panel(id: int, app: String, portrait: bool) -> void:
+	launch_app_panel(id, app)
+	if portrait:
+		turn_window(id, true)
 
 
 func stop_app_panel(_id: int) -> void:

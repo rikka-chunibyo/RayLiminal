@@ -389,20 +389,22 @@ func _ensure_backend() -> bool:
 	return true
 
 
-func _command(action: String, index: int, values: Dictionary = {}) -> void:
+func _command(action: String, index: int, values: Dictionary = {}) -> bool:
 	if not _ensure_backend():
-		return
+		return false
 	request_id += 1
 	var path := instance_dir.path_join("%012d.request" % request_id)
 	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
 	if file == null:
 		status.text = "Could not send the Linux display command."
-		return
+		return false
 	values.merge({"action": action, "index": index})
 	file.store_string(JSON.stringify(values))
 	file.close()
 	if DirAccess.rename_absolute(path + ".tmp", path) != OK:
 		status.text = "Could not submit the Linux display command."
+		return false
+	return true
 
 
 func _refresh_apps() -> void:
@@ -499,7 +501,8 @@ func launch_app_panel(id: int, app: String) -> void:
 		var xid := DisplayServer.window_get_native_handle(DisplayServer.WINDOW_HANDLE, spatial_output.get_window_id())
 		if xid > 0:
 			parent_window = "x11:%x" % xid
-	var capture := {"app_id": app, "size": [capture_size.x, capture_size.y],
+	var dimensions := screen_size(id)
+	var capture := {"app_id": app, "size": [dimensions.x, dimensions.y],
 		"fps": capture_rate, "managed": managed_desktop, "parent_window": parent_window,
 		"preauthorize": output_preferences.get_value("linux", "preauthorize", false) == true}
 	if app == SCREEN and managed_desktop and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
@@ -687,7 +690,8 @@ func _process(_delta: float) -> void:
 			frame_ids[index] = serial
 			panel_sizes[index] = resolution
 			_read_source_size(index, resolution)
-			upload_frame(index, file.get_buffer(pixel_bytes), resolution, shape.aspect())
+			var limit := Vector2i.ZERO if index in desktop_windows or index in desktop_monitors else screen_size(index)
+			upload_frame(index, file.get_buffer(pixel_bytes), resolution, shape.aspect(), limit)
 	if pid > 0 and not OS.is_process_running(pid):
 		_clear_backend()
 		status.text = "The Linux display worker stopped. Add a screen to restart it."
@@ -706,7 +710,7 @@ func _read_source_size(index: int, resolution: Vector2i) -> void:
 
 
 func _panel_size(index: int) -> Vector2i:
-	return panel_sizes.get(index, capture_size)
+	return panel_sizes.get(index, screen_size(index))
 
 
 func _clear_backend() -> void:
@@ -738,6 +742,18 @@ func pending_window_choice() -> Dictionary:
 			request["panel"] = id
 			return request
 	return {}
+
+
+func can_resize_window(id: int) -> bool:
+	return id in active
+
+
+func resize_window(id: int, size: Vector2i) -> bool:
+	if id in desktop_windows or id in desktop_monitors:
+		return _command("resolution", id, {"size": [size.x, size.y]})
+	# Xvfb's framebuffer is fixed while its apps are running. Scale its picture.
+	frame_ids.erase(id)
+	return true
 
 
 func can_turn_window(id: int) -> bool:

@@ -577,6 +577,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         pending = frame_path.with_suffix(".tmp")
         pacer = FramePacer(fps)
         turn_request = directory / "turn.json"
+        resolution_request = directory / "resolution.json"
         sizes = None
         if workspace:
             (directory / "managed-ready").touch()
@@ -589,6 +590,17 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 raise RuntimeError("Window capture failed: " + error.message)
             if event or portal.closed or portal.cancelled:
                 break
+            if resolution_request.exists():
+                new_size = tuple(take_request(resolution_request)["size"])
+                if new_size != (width, height):
+                    width, height = new_size
+                    stream.width, stream.height = new_size
+                    if monitor:
+                        monitor.chosen = tuple(sorted(new_size, reverse=monitor.chosen[0] > monitor.chosen[1]))
+                        if monitor.pixels:
+                            monitor.requested = request_size(monitor.chosen, monitor.pixels)
+                    stream.tries = 0
+                    stream.connect()
             if monitor:
                 if turn_request.exists():
                     monitor.turn(take_request(turn_request)["portrait"])

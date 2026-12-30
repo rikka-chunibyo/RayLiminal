@@ -186,7 +186,7 @@ struct PanelInput {
         }
     }
 
-    void consume(const fs::path &directory, const RECT &area) {
+    void consume(const fs::path &directory, const RECT &area, unsigned &maxWidth, unsigned &maxHeight) {
         std::error_code error;
         std::vector<fs::path> commands;
         for (const auto &entry : fs::directory_iterator(directory, error)) {
@@ -201,6 +201,13 @@ struct PanelInput {
                 long x, y;
                 unsigned button, down;
                 if (stream >> x >> y >> button >> down) pointer(area, x, y, button, down != 0);
+            } else if (action == "resolution") {
+                unsigned width, height;
+                if (stream >> width >> height && width >= 320 && width <= 3840
+                    && height >= 200 && height <= 2160) {
+                    maxWidth = width;
+                    maxHeight = height;
+                }
             } else if (action == "key") {
                 unsigned value, text;
                 if (stream >> value >> text) key(value, text != 0);
@@ -230,13 +237,15 @@ int capture(const std::string &id, const fs::path &directory, DWORD parent, unsi
                 [&id](const Monitor &monitor) { return displayId(monitor.name) == id; });
             if (found == available.end()) break;
             area = found->area;
-            const double width = area.right - area.left, height = area.bottom - area.top;
-            const double scale = std::min({1.0, maxWidth / width, maxHeight / height});
-            if (!frame.allocate(static_cast<unsigned>(std::lround(width * scale)),
-                                static_cast<unsigned>(std::lround(height * scale)))) break;
             refresh = start + std::chrono::milliseconds(500);
         }
-        input.consume(directory, area);
+        input.consume(directory, area, maxWidth, maxHeight);
+        const double width = area.right - area.left, height = area.bottom - area.top;
+        const auto fittedWidth = width < height ? maxHeight : maxWidth;
+        const auto fittedHeight = width < height ? maxWidth : maxHeight;
+        const double scale = std::min({1.0, fittedWidth / width, fittedHeight / height});
+        if (!frame.allocate(static_cast<unsigned>(std::lround(width * scale)),
+                            static_cast<unsigned>(std::lround(height * scale)))) break;
         if (!++sequence) ++sequence;
         frame.write(area, sequence, directory / L"frame.rgba");
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(start + interval - Clock::now());

@@ -3,8 +3,17 @@ extends "res://displays/display_panels.gd"
 const HUD = preload("res://displays/glasses_controls.gd")
 const Trackpad = preload("res://displays/phone_trackpad.gd")
 
+# KeyEvent codes shared by the phone controls and Android's external display window.
+const ANDROID_KEYS := {KEY_ESCAPE: 111, KEY_BACKSPACE: 67, KEY_TAB: 61, KEY_ENTER: 66,
+	KEY_KP_ENTER: 160, KEY_DELETE: 112, KEY_INSERT: 124, KEY_LEFT: 21, KEY_RIGHT: 22, KEY_UP: 19,
+	KEY_DOWN: 20, KEY_PAGEUP: 92, KEY_PAGEDOWN: 93, KEY_HOME: 122, KEY_END: 123, KEY_SPACE: 62,
+	KEY_COMMA: 55, KEY_PERIOD: 56, KEY_MINUS: 69, KEY_EQUAL: 70, KEY_BRACKETLEFT: 71,
+	KEY_BRACKETRIGHT: 72, KEY_BACKSLASH: 73, KEY_SEMICOLON: 74, KEY_APOSTROPHE: 75,
+	KEY_SLASH: 76, KEY_QUOTELEFT: 68}
+
 var output_controls := HUD.new()
 var trackpad_button := Button.new()
+var close_window_button: Button
 var trackpad_page := PanelContainer.new()
 var trackpad_landscape := false
 var previous_orientation := DisplayServer.SCREEN_SENSOR
@@ -19,6 +28,8 @@ var java: Variant
 var menu := AcceptDialog.new()
 var displays := OptionButton.new()
 var status := Label.new()
+var typing: LineEdit
+var native_key := 0
 
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
@@ -103,21 +114,22 @@ func _setup_trackpad() -> void:
 	_button(tools, "App", func() -> void: output_controls.fire_action(0))
 	_button(tools, "Layout", func() -> void: output_controls.fire_action(1))
 	_button(tools, "Open app", func() -> void: output_controls.fire_action(2))
+	close_window_button = add_button(tools, "Close window", _close_trackpad_window, false)
 	_button(tools, "Recenter", func() -> void: output_controls.fire_action(4))
 	_button(tools, "Window tools", func() -> void: output_controls.fire_action(5))
 	_button(tools, "App Back", func() -> void:
 		if output_controls.show_apps:
 			output_controls.close_menu()
 		else:
-			java.panelKey(panel_index.call(), 4)
+			java.panelKey(panel_index.call(), 4, 0)
 	)
 	if java != null and java.supportsPhonePanelControl():
 		_button(tools, "Phone screen off", func() -> void: java.setPhonePanelBlanked(true))
 		_button(tools, "Phone screen on", func() -> void: java.setPhonePanelBlanked(false))
 	var keyboard := HBoxContainer.new()
 	stack.add_child(keyboard)
-	var typing := LineEdit.new()
-	typing.placeholder_text = "Type text or search apps"
+	typing = LineEdit.new()
+	typing.placeholder_text = "Type into selected app"
 	typing.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	typing.max_length = 160
 	keyboard.add_child(typing)
@@ -126,14 +138,25 @@ func _setup_trackpad() -> void:
 			output_controls.set_search(text)
 	)
 	output_controls.menu_closed.connect(typing.clear)
-	var submit := func() -> void:
-		if output_controls.is_launching():
-			output_controls.activate()
-		elif not output_controls.show_apps and not typing.text.is_empty():
-			java.panelText(panel_index.call(), typing.text)
-			typing.clear()
-	typing.text_submitted.connect(func(_text: String) -> void: submit.call())
-	_button(keyboard, "Send text", submit)
+	typing.text_submitted.connect(func(_text: String) -> void: _send_trackpad_text(true))
+	_button(keyboard, "Send text", func() -> void: _send_trackpad_text(false))
+	_button(keyboard, "Enter", func() -> void: _send_trackpad_text(true))
+
+
+func _close_trackpad_window() -> void:
+	pad.clear()
+	output_controls.fire_action(3)
+
+
+func _send_trackpad_text(enter: bool) -> void:
+	if output_controls.is_launching():
+		output_controls.activate()
+		return
+	var id: int = panel_index.call()
+	if output_controls.show_apps or java == null or not java.isAppPanel(id):
+		return
+	java.panelText(id, typing.text, enter)
+	typing.clear()
 
 
 func _open_trackpad() -> void:
@@ -204,8 +227,39 @@ func app_entries() -> Array:
 
 
 func launch_app_panel(id: int, app: String) -> void:
+	restore_app_panel(id, app, false)
+
+
+func restore_app_panel(id: int, app: String, portrait: bool) -> void:
 	if java != null and id >= 0:
-		java.launchApp(id, app, capture_size.x, capture_size.y, capture_rate)
+		var size := screen_size(id)
+		if portrait:
+			size = Vector2i(size.y, size.x)
+		java.launchApp(id, app, size.x, size.y, capture_rate)
+
+
+func can_resize_window(id: int) -> bool:
+	return java != null and java.canResizePanel(id)
+
+
+func can_turn_window(id: int) -> bool:
+	return can_resize_window(id)
+
+
+func resize_window(id: int, size: Vector2i) -> bool:
+	var dimensions := _panel_size(id)
+	if dimensions.y > dimensions.x:
+		size = Vector2i(size.y, size.x)
+	return java.resizePanel(id, size.x, size.y)
+
+
+func turn_window(id: int, portrait: bool) -> void:
+	if java == null:
+		return
+	var size := screen_size(id)
+	if portrait:
+		size = Vector2i(size.y, size.x)
+	java.resizePanel(id, size.x, size.y)
 
 
 func stop_app_panel(id: int) -> void:
@@ -229,6 +283,8 @@ func has_launch_failed(id: int) -> bool:
 func finish_output_gesture(start: Vector3, finish: Vector3, button: int, duration: int) -> void:
 	if button == MOUSE_BUTTON_LEFT:
 		send_gesture(start, finish, duration)
+	elif button == MOUSE_BUTTON_RIGHT:
+		send_gesture(start, start, 500)
 
 
 func scroll_output(hit: Vector3, steps: int) -> void:
@@ -300,23 +356,85 @@ func send_gesture(start: Vector3, finish: Vector3, duration: int) -> void:
 	java.panelTouch(int(start.z), from.x, from.y, to.x, to.y, duration)
 
 
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey) or not event.pressed or not output_was_active:
+		return
+	if not trackpad_page.visible or menu.visible or typing.has_focus():
+		return
+	if output_controls.handle_event(event):
+		get_viewport().set_input_as_handled()
+
+
+static func _android_keycode(code: int) -> int:
+	if code >= KEY_A and code <= KEY_Z:
+		return 29 + code - KEY_A
+	if code >= KEY_0 and code <= KEY_9:
+		return 7 + code - KEY_0
+	if code >= KEY_F1 and code <= KEY_F12:
+		return 131 + code - KEY_F1
+	return ANDROID_KEYS.get(code, 0)
+
+
 func send_key(event: InputEventKey, _from_output := false) -> bool:
 	var index: int = panel_index.call()
-	if menu.visible or java == null or not java.isAppPanel(index) or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+	if menu.visible or java == null or not java.isAppPanel(index):
 		return false
-	var code: int = {KEY_ENTER: 66, KEY_BACKSPACE: 67, KEY_TAB: 61}.get(event.keycode, 0)
-	if code != 0:
-		java.panelKey(index, code)
-	elif event.unicode >= 32 and event.unicode <= 126:
-		java.panelText(index, String.chr(event.unicode))
+	var modifiers := (1 if event.shift_pressed else 0) | (2 if event.alt_pressed else 0) \
+		| (4096 if event.ctrl_pressed else 0) | (65536 if event.meta_pressed else 0)
+	if event.unicode >= 32 and (modifiers & (2 | 4096 | 65536)) == 0:
+		java.panelText(index, String.chr(event.unicode), false)
 	else:
-		return false
+		var code := native_key if native_key > 0 else _android_keycode(event.keycode)
+		if code == 0:
+			return false
+		java.panelKey(index, code, modifiers)
 	return true
+
+
+func _handle_external_input() -> void:
+	var events: PackedInt32Array = java.pollOutputInput()
+	for offset in range(0, events.size(), 5):
+		var kind := events[offset]
+		var first := events[offset + 1]
+		var second := events[offset + 2]
+		var third := events[offset + 3]
+		var fourth := events[offset + 4]
+		if kind == 3:
+			var event := InputEventKey.new()
+			var mapped: Variant = ANDROID_KEYS.find_key(first)
+			if first >= 131 and first <= 142:
+				mapped = KEY_F1 + first - 131
+			elif first >= 29 and first <= 54:
+				mapped = KEY_A + first - 29
+			elif first >= 7 and first <= 16:
+				mapped = KEY_0 + first - 7
+			event.keycode = int(mapped) if mapped != null else 0
+			event.unicode = second if second > 0 else 0
+			event.shift_pressed = (third & 1) != 0
+			event.alt_pressed = (third & 2) != 0
+			event.ctrl_pressed = (third & 4096) != 0
+			event.meta_pressed = (third & 65536) != 0
+			event.pressed = true
+			event.echo = fourth > 0
+			native_key = first
+			output_controls.handle_event(event)
+			native_key = 0
+		elif kind == 4:
+			output_controls.cancel_drag()
+		else:
+			var position := Vector2(first, second) / 10000.0
+			if not Rect2(0, 0, 1, 1).has_point(position) and output_controls.dragging == 0:
+				continue
+			output_controls.set_cursor(position * output_controls.size)
+			if kind == 1:
+				output_controls.click(third, fourth == 1)
+			elif kind == 2:
+				output_controls.scroll(fourth)
 
 
 func _panel_size(id: int) -> Vector2i:
 	var dimensions: PackedInt32Array = java.panelSize(id)
-	return Vector2i(dimensions[0], dimensions[1]) if dimensions.size() == 2 else capture_size
+	return Vector2i(dimensions[0], dimensions[1]) if dimensions.size() == 2 else screen_size(id)
 
 
 func _process(_delta: float) -> void:
@@ -343,10 +461,13 @@ func _process(_delta: float) -> void:
 		else:
 			_close_trackpad()
 	if presenting:
+		_handle_external_input()
+		close_window_button.disabled = panel_index.call() not in panel_ids
+		typing.placeholder_text = "Search apps" if output_controls.is_launching() else "Type into selected app"
 		var image := preview.get_texture().get_image()
 		if image == null or image.is_empty():
 			return
-		var reduction := minf(1.0, float(capture_size.x) / maxf(image.get_width(), image.get_height()))
+		var reduction := minf(1.0, 1920.0 / maxf(image.get_width(), image.get_height()))
 		var size := Vector2i(Vector2(image.get_size()) * reduction)
 		if size != image.get_size():
 			image.resize(maxi(1, size.x), maxi(1, size.y), Image.INTERPOLATE_BILINEAR)

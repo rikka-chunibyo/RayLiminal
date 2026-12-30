@@ -18,6 +18,7 @@ var cursor := Vector2.ZERO
 var arranging := false
 var show_apps := false
 var showing_tools := false
+var resolution_target := -1
 var looking := false
 var entries: Array = []
 var window_choice: Dictionary = {}
@@ -111,8 +112,14 @@ func _follow_view() -> void:
 	if not is_instance_valid(camera):
 		return
 	var view: Array = [camera.global_transform, adapter.panel_ids.duplicate(), _close_label()]
-	for window: Node3D in adapter.workspace.panels:
-		view.append(window.global_transform if window.visible else null)
+	for index in adapter.panel_ids.size():
+		var window: Node3D = adapter.workspace.panels[index]
+		if window.visible:
+			# An Android display can become ready and change shape without moving the window.
+			view.append([window.global_transform, adapter.workspace.panel_size(index),
+				adapter.can_turn_window(adapter.panel_ids[index])])
+		else:
+			view.append(null)
 	if view != drawn_view:
 		drawn_view = view
 		queue_redraw()
@@ -301,6 +308,7 @@ func close_menu() -> void:
 		keyboard_visible = false
 	show_apps = false
 	showing_tools = false
+	resolution_target = -1
 	search = ""
 	menu_closed.emit()
 	queue_redraw()
@@ -347,7 +355,12 @@ func activate(index := -1) -> void:
 		return
 	var entry: Dictionary = entries[index]
 	var id: String = entry["id"]
-	if not window_choice.is_empty():
+	if resolution_target >= 0:
+		var target := resolution_target
+		close_menu()
+		if not adapter.change_screen_resolution.call(target, entry["size"]):
+			show_notice(tr("Could not change this screen's resolution."))
+	elif not window_choice.is_empty():
 		_select_window(id)
 	elif not showing_tools or entry.get("share", false):
 		_open_app(entry)
@@ -356,6 +369,7 @@ func activate(index := -1) -> void:
 		var panel: int = adapter.panel_index.call()
 		match id:
 			"keyboard": keyboard_visible = not keyboard_visible
+			"resolution": _open_resolution(panel)
 			"open_app": _open_launcher()
 			"switch_app": adapter.switch_app(panel)
 			_: adapter.workspace_action.emit(id, entry.get("value", adapter.panel_ids.find(panel)))
@@ -489,6 +503,8 @@ func fire_action(index: int) -> void:
 			entries.append_array(adapter.share_entries())
 			if selected >= 0:
 				entries.push_front({"id": "follow", "label": _follow_label(selected)})
+			if adapter.can_resize_window(id):
+				entries.push_front({"id": "resolution", "label": tr("Screen resolution")})
 			if adapter.can_turn_window(id):
 				entries.push_front({"id": "turn", "label": _turn_label(selected)})
 			if adapter.needs_launcher(id):
@@ -497,6 +513,29 @@ func fire_action(index: int) -> void:
 			if vr_controls:
 				entries.push_front({"id": "keyboard", "label": tr("Keyboard")})
 	queue_redraw()
+
+
+func _open_resolution(id: int) -> void:
+	if not adapter.can_resize_window(id):
+		return
+	var index: int = adapter.panel_ids.find(id)
+	if index < 0:
+		return
+	resolution_target = id
+	show_apps = true
+	showing_tools = true
+	first_app = 0
+	entries = []
+	var active_size: Vector2i = adapter.screen_size(id)
+	var portrait: bool = adapter.workspace.is_portrait(index)
+	for size: Vector2i in adapter.CAPTURE_SIZES:
+		var dimensions := Vector2i(size.y, size.x) if portrait else size
+		var caption := "%d × %d" % [dimensions.x, dimensions.y]
+		if size == active_size:
+			highlighted = entries.size()
+			caption += " (" + tr("Current") + ")"
+		entries.append({"id": "size", "label": caption, "size": size})
+	_highlight(highlighted)
 
 
 func _open_launcher() -> void:
@@ -718,12 +757,14 @@ func _draw_titles(font: Font) -> void:
 		# Everything on the title bar is measured along the top edge of the window.
 		var frame := Transform2D((right - left).angle(), left)
 		var title := Rect2(0, -26, width, 24)
-		var close := Rect2(title.end.x - 25, title.position.y, 25, title.size.y)
-		var maximize := Rect2(close.position.x - 25, title.position.y, 25, title.size.y)
-		var follow := Rect2(maximize.position.x - 25, title.position.y, 25, title.size.y)
+		var can_turn: bool = adapter.can_turn_window(adapter.panel_ids[i])
+		var button_width := 19.0 if can_turn and width < 115 else 25.0
+		var close := Rect2(title.end.x - button_width, title.position.y, button_width, title.size.y)
+		var maximize := Rect2(close.position.x - button_width, title.position.y, button_width, title.size.y)
+		var follow := Rect2(maximize.position.x - button_width, title.position.y, button_width, title.size.y)
 		var turn := Rect2()
-		if width >= 115 and adapter.can_turn_window(adapter.panel_ids[i]):
-			turn = Rect2(follow.position.x - 25, title.position.y, 25, title.size.y)
+		if can_turn:
+			turn = Rect2(follow.position.x - button_width, title.position.y, button_width, title.size.y)
 		var resize := Rect2(corner * frame + Vector2(2, 2), Vector2(18, 18))
 		if _covered(frame * title.get_center(), i, depths) or _covered(frame * close.get_center(), i, depths):
 			continue
@@ -732,7 +773,7 @@ func _draw_titles(font: Font) -> void:
 		draw_set_transform_matrix(frame)
 		draw_rect(title, INK)
 		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
-			HORIZONTAL_ALIGNMENT_LEFT, width - 85 - turn.size.x, 14, TEXT)
+			HORIZONTAL_ALIGNMENT_LEFT, follow.position.x - 10 - turn.size.x, 14, TEXT)
 		var following: bool = adapter.workspace.followed() == i
 		draw_circle(follow.get_center(), 6.0, MINT if following else TEXT, false, 1.5, true)
 		draw_circle(follow.get_center(), 3.0 if following else 1.5, MINT if following else TEXT, true, -1, true)

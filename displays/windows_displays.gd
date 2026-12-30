@@ -106,8 +106,9 @@ func launch_app_panel(id: int, app: String) -> void:
 	if DirAccess.make_dir_recursive_absolute(directory) != OK:
 		_failed(id, "Could not create the Windows capture directory.")
 		return
+	var size := screen_size(id)
 	var pid := OS.create_process(_helper(), ["--capture", app, directory, str(OS.get_process_id()),
-		str(capture_size.x), str(capture_size.y), str(capture_rate)])
+		str(size.x), str(size.y), str(capture_rate)])
 	if pid <= 0:
 		DirAccess.remove_absolute(directory)
 		_failed(id, "Could not start Windows desktop capture.")
@@ -128,11 +129,13 @@ func _process(_delta: float) -> void:
 			var sequence := file.get_32()
 			var size := Vector2i(file.get_32(), file.get_32())
 			var native_size := Vector2i(file.get_32(), file.get_32())
-			if sequence != worker.sequence and size.x > 0 and size.x <= 3840 and size.y > 0 and size.y <= 2160 					and native_size.x > 0 and native_size.y > 0 and file.get_length() == 20 + size.x * size.y * 4:
+			if sequence != worker.sequence and size.x > 0 and size.y > 0 \
+					and maxi(size.x, size.y) <= 3840 and mini(size.x, size.y) <= 2160 \
+					and native_size.x > 0 and native_size.y > 0 and file.get_length() == 20 + size.x * size.y * 4:
 				worker.sequence = sequence
 				worker.size = native_size
 				worker.last_frame = Time.get_ticks_msec()
-				upload_frame(id, file.get_buffer(size.x * size.y * 4), size)
+				upload_frame(id, file.get_buffer(size.x * size.y * 4), size, native_size.aspect())
 			file.close()
 		if Time.get_ticks_msec() - int(worker.last_frame) > 5000 and (worker.sequence == 0 or not OS.is_process_running(worker.pid)):
 			stop_app_panel(id)
@@ -158,6 +161,14 @@ func _exit_tree() -> void:
 		# The workspace may already be leaving the tree.
 		captured.erase(id)
 		stop_app_panel(id)
+
+
+func can_resize_window(id: int) -> bool:
+	return workers.has(id)
+
+
+func resize_window(id: int, size: Vector2i) -> bool:
+	return workers.has(id) and _request(workers[id], "resolution %d %d" % [size.x, size.y])
 
 
 func _request(worker: Dictionary, command: String) -> bool:

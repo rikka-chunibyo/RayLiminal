@@ -109,6 +109,7 @@ func _ready() -> void:
 	displays.workspace = workspace
 	displays.panel_ids = panel_ids
 	displays.workspace_action.connect(_workspace_action)
+	displays.change_screen_resolution = _set_screen_resolution
 	displays.look_requested.connect(_rotate)
 	displays.open_app_requested.connect(_launch_window)
 	displays.output_started.connect(_recenter)
@@ -340,7 +341,7 @@ func _setup_capture(row: Container) -> void:
 	for fps: int in DisplayPanels.CAPTURE_RATES:
 		rate.add_item("%d FPS" % fps)
 	rate.select(DisplayPanels.CAPTURE_RATES.find(DisplayPanels.saved_rate(preferences)))
-	resolution.tooltip_text = "Capture resolution for new windows"
+	resolution.tooltip_text = tr("Default resolution for new screens")
 	rate.tooltip_text = "Capture frame rate for new windows"
 	row.add_child(resolution)
 	row.add_child(rate)
@@ -446,6 +447,7 @@ func _delete_panel(index: int) -> void:
 	if displays != null:
 		displays.stop_app_panel(id)
 		displays.captured.erase(id)
+		displays.screen_sizes.erase(id)
 	workspace.remove_panel(index)
 	if is_instance_valid(demo_surfaces[index]):
 		demo_surfaces[index].queue_free()
@@ -462,6 +464,11 @@ func _add_panel(source: Dictionary = {}) -> void:
 	workspace.add_panel()
 	panel_ids.append(next_id)
 	next_id += 1
+	if source.get("type") == "app":
+		var size: Variant = source.get("resolution")
+		if size not in DisplayPanels.CAPTURE_SIZES:
+			size = displays.capture_size
+		displays.screen_sizes[panel_ids[index]] = size
 	window_sources.append(source)
 	source_names.append("Demo" if test_mode else str(source.get("label", "")))
 	if not test_mode:
@@ -617,6 +624,17 @@ func _turn_window(index: int) -> void:
 	window_sources[index]["portrait"] = portrait
 	displays.turn_window(panel_ids[index], portrait)
 	save_timer.start()
+
+
+func _set_screen_resolution(id: int, size: Vector2i) -> bool:
+	var index := panel_ids.find(id)
+	if index < 0 or size not in DisplayPanels.CAPTURE_SIZES or not displays.can_resize_window(id):
+		return false
+	if not displays.resize_window(id, size):
+		return false
+	displays.screen_sizes[id] = size
+	save_timer.start()
+	return true
 
 
 func _driver_tracking_enabled() -> bool:
@@ -890,9 +908,8 @@ func _restore_next_app() -> void:
 		var id: int = restore_ids.pop_front()
 		var index := panel_ids.find(id)
 		if index >= 0:
-			displays.launch_app_panel(id, window_sources[index]["app"])
-			if window_sources[index].get("portrait") == true:
-				displays.turn_window(id, true)
+			var source := window_sources[index]
+			displays.restore_app_panel(id, source["app"], source.get("portrait") == true)
 			restoring_id = id
 			restore_deadline = now + 120000
 			return
@@ -1027,7 +1044,10 @@ func _write_layout(path: String) -> void:
 	for index in range(workspace.panels.size()):
 		var layout: PackedFloat32Array = zoomed_layout if panel_ids[index] == zoomed_id else workspace.layouts[index]
 		config.set_value("panels", str(index), layout)
-		config.set_value("sources", str(index), window_sources[index])
+		var source := window_sources[index].duplicate()
+		if displays.screen_sizes.has(panel_ids[index]):
+			source["resolution"] = displays.screen_size(panel_ids[index])
+		config.set_value("sources", str(index), source)
 	if config.save(path) != OK:
 		status.text = tr("Layout could not be saved.")
 

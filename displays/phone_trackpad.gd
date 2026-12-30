@@ -20,7 +20,16 @@ func _ready() -> void:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch:
+	if event is InputEventMouse and event.device != InputEvent.DEVICE_ID_EMULATION:
+		controls.set_cursor(event.position / size.max(Vector2.ONE) * controls.size)
+		if event is InputEventMouseButton:
+			if event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+				if event.pressed:
+					controls.scroll(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+			else:
+				controls.click(event.button_index, event.pressed)
+		accept_event()
+	elif event is InputEventScreenTouch:
 		if event.canceled:
 			clear()
 			accept_event()

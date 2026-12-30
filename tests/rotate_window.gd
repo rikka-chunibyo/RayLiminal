@@ -7,6 +7,7 @@ const Toolbar = preload("res://displays/glasses_controls.gd")
 
 class Displays extends "res://displays/linux_displays.gd":
 	var turned: Array = []
+	var turn_ready := false
 
 	func turn_window(id: int, portrait: bool) -> void:
 		turned.append([id, portrait])
@@ -18,7 +19,7 @@ class Displays extends "res://displays/linux_displays.gd":
 		return true
 
 	func can_turn_window(id: int) -> bool:
-		return id == panel_ids[0]
+		return turn_ready and id == panel_ids[0]
 
 
 var path := "user://rotate-window-%d.cfg" % Time.get_ticks_usec()
@@ -66,6 +67,11 @@ func check_app() -> void:
 	toolbar.adapter = displays
 	toolbar.camera = space.camera
 	main.scene.add_child(toolbar)
+	await process_frame
+	await process_frame
+	check("hidden until display is ready", toolbar.title_bars.all(func(entry: Dictionary) -> bool:
+		return not entry["turn"].has_area()))
+	displays.turn_ready = true
 	await process_frame
 	await process_frame
 	var bar: Dictionary = toolbar.title_bars.filter(func(entry: Dictionary) -> bool: return entry["index"] == 0)[0]

@@ -10,6 +10,7 @@ import android.os.Binder;
 import android.os.Build;
 import android.os.Process;
 import android.view.Display;
+import android.view.KeyEvent;
 import android.view.Surface;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -30,6 +31,7 @@ public final class PanelService extends IPanelService.Stub {
     private final int appUid;
     private final Context shell;
     private final HandsetPanelPower handsetPanelPower;
+    private final PanelKeys keys = new PanelKeys();
 
     public PanelService(Context context) throws Exception {
         appUid = context.getApplicationInfo().uid;
@@ -40,13 +42,7 @@ public final class PanelService extends IPanelService.Stub {
 
     @Override public synchronized int createPanel(int index, Surface surface, int width, int height, int fps) {
         enforceCaller();
-        if (index < 0 || surface == null || !surface.isValid()) {
-            throw new IllegalArgumentException("Invalid panel surface.");
-        }
-        if (!((width == 960 && height == 540) || (width == 1280 && height == 720)
-                || (width == 1920 && height == 1080) || (width == 2560 && height == 1440))) {
-            throw new IllegalArgumentException("Unsupported panel resolution.");
-        }
+        validatePanelSurface(index, surface, width, height);
         if (displays.get(index) != null) throw new IllegalStateException("This panel already exists.");
         long token = Binder.clearCallingIdentity();
         try {
@@ -57,7 +53,7 @@ public final class PanelService extends IPanelService.Stub {
             if (shell.checkSelfPermission("android.permission.ADD_TRUSTED_DISPLAY")
                     == PackageManager.PERMISSION_GRANTED) flags |= TRUSTED_DISPLAY;
             String name = "RayLiminal app " + (index + 1);
-            int density = height >= 1080 ? 240 : 160;
+            int density = panelDensity(width, height);
             VirtualDisplay created;
             if (fps > 60 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 // Android runs a virtual display at 60 Hz unless a rate is requested.
@@ -71,6 +67,43 @@ public final class PanelService extends IPanelService.Stub {
             displays.put(index, created);
             sizes.put(index, new android.util.Size(width, height));
             return created.getDisplay().getDisplayId();
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
+    private static void validatePanelSurface(int index, Surface surface, int width, int height) {
+        if (index < 0 || surface == null || !surface.isValid()) {
+            throw new IllegalArgumentException("Invalid panel surface.");
+        }
+        int longSide = Math.max(width, height);
+        int shortSide = Math.min(width, height);
+        if (!((longSide == 960 && shortSide == 540) || (longSide == 1280 && shortSide == 720)
+                || (longSide == 1920 && shortSide == 1080) || (longSide == 2560 && shortSide == 1440))) {
+            throw new IllegalArgumentException("Unsupported panel resolution.");
+        }
+    }
+
+    private static int panelDensity(int width, int height) {
+        return Math.min(width, height) >= 1080 ? 240 : 160;
+    }
+
+    @Override public synchronized void resizePanel(int index, int displayId, Surface surface, int width, int height) {
+        enforceCaller();
+        validatePanelSurface(index, surface, width, height);
+        VirtualDisplay panel = display(index, displayId);
+        android.util.Size previous = sizes.get(index);
+        long token = Binder.clearCallingIdentity();
+        try {
+            panel.resize(width, height, panelDensity(width, height));
+            try {
+                panel.setSurface(surface);
+            } catch (RuntimeException error) {
+                panel.resize(previous.getWidth(), previous.getHeight(),
+                        panelDensity(previous.getWidth(), previous.getHeight()));
+                throw error;
+            }
+            sizes.put(index, new android.util.Size(width, height));
         } finally {
             Binder.restoreCallingIdentity(token);
         }
@@ -114,25 +147,60 @@ public final class PanelService extends IPanelService.Stub {
         display(index, displayId);
         android.util.Size size = sizes.get(index);
         if (!inside(x, y, size) || !inside(endX, endY, size)) return "Touch is outside the virtual display.";
-        if (Math.abs(x - endX) + Math.abs(y - endY) < 4) {
+        if (Math.abs(x - endX) + Math.abs(y - endY) < 4 && duration < 450) {
             return input(displayId, "tap", Integer.toString(x), Integer.toString(y));
         }
         return input(displayId, "swipe", Integer.toString(x), Integer.toString(y),
                 Integer.toString(endX), Integer.toString(endY), Integer.toString(Math.max(100, Math.min(800, duration))));
     }
 
-    @Override public synchronized String key(int index, int displayId, int keyCode) {
+    @Override public synchronized String key(int index, int displayId, int keyCode, int modifiers) {
         enforceCaller();
         display(index, displayId);
-        if (keyCode != 4 && keyCode != 66 && keyCode != 61 && keyCode != 67) return "Unsupported app key.";
-        return input(displayId, "keyevent", Integer.toString(keyCode));
+        if (!PanelKeys.supported(keyCode)) return "Unsupported app key.";
+        long token = Binder.clearCallingIdentity();
+        try {
+            return pressKey(displayId, keyCode, modifiers);
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
     }
 
-    @Override public synchronized String typeText(int index, int displayId, String text) {
+    private String pressKey(int displayId, int keyCode, int modifiers) {
+        try {
+            keys.press(displayId, keyCode, modifiers);
+            return "";
+        } catch (NoSuchMethodException | ClassNotFoundException error) {
+            if (modifiers == 0) return input(displayId, "keyevent", Integer.toString(keyCode));
+            return "This Android build did not expose modified keyboard input.";
+        } catch (Exception error) {
+            return PanelKeys.failure(error);
+        }
+    }
+
+    @Override public synchronized String typeText(int index, int displayId, String text, boolean enter) {
         enforceCaller();
         display(index, displayId);
-        if (!PRINTABLE.matcher(text).matches()) return "Use up to 160 letters, numbers or common punctuation.";
-        return input(displayId, "text", text.replace(" ", "%s"));
+        if (text.length() > 160 || text.chars().anyMatch(Character::isISOControl)) {
+            return "Use up to 160 printable characters.";
+        }
+        long token = Binder.clearCallingIdentity();
+        try {
+            if (!text.isEmpty()) {
+                try {
+                    if (!keys.text(displayId, text)) return "The Android virtual keyboard cannot type this text.";
+                } catch (NoSuchMethodException | ClassNotFoundException error) {
+                    if (!PRINTABLE.matcher(text).matches()) return "This Android build can type only common characters.";
+                    String failure = input(displayId, "text", text.replace(" ", "%s"));
+                    if (!failure.isEmpty()) return failure;
+                }
+            }
+            return enter ? pressKey(displayId, KeyEvent.KEYCODE_ENTER, 0) : "";
+        } catch (Exception error) {
+            return PanelKeys.failure(error);
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
     }
 
     private String input(int displayId, String... verb) {
