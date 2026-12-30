@@ -836,3 +836,18 @@ msgstr "新屏幕使用的分辨率"
 
 msgid "Could not change this screen's resolution."
 msgstr "无法设置此屏幕的分辨率。"
+
+msgid "Standard"
+msgstr "标准"
+
+msgid "Resizable window"
+msgstr "可调整大小的窗口"
+
+msgid "Compact phone layout"
+msgstr "手机小屏布局"
+
+msgid "Open app on this screen"
+msgstr "在此屏幕打开应用"
+
+msgid "This screen is unavailable."
+msgstr "此屏幕不可用。"

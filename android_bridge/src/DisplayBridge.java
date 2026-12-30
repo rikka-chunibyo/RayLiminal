@@ -1,6 +1,7 @@
 package io.github.rikkachunibyo.rayliminal;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Presentation;
 import android.content.Context;
 import android.content.ComponentName;
@@ -30,7 +31,10 @@ import android.view.Surface;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.HorizontalScrollView;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextClock;
 import android.widget.TextView;
 import java.nio.ByteBuffer;
@@ -102,6 +106,7 @@ public final class DisplayBridge {
         int width = WIDTH;
         int height = HEIGHT;
         int fps = 60;
+        volatile boolean hasFreeformApp;
         long nextFrame;
         Image waiting;
         boolean scheduled;
@@ -118,7 +123,7 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(11).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(13).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
         Shizuku.addBinderDeadListener(binderDead);
         Shizuku.addBinderReceivedListenerSticky(binderReceived);
@@ -419,12 +424,12 @@ public final class DisplayBridge {
         }
     }
 
-    public void launchApp(int index, String packageName, int width, int height, int fps) {
+    public void launchApp(int index, String packageName, int width, int height, int fps, int layout) {
         ui.post(() -> {
             IPanelService host = helper;
             if (host == null) {
                 // Open the app once Shizuku answers instead of forgetting the request.
-                waiting.put(index, () -> launchApp(index, packageName, width, height, fps));
+                waiting.put(index, () -> launchApp(index, packageName, width, height, fps, layout));
                 connectOnUi(true);
                 return;
             }
@@ -444,14 +449,18 @@ public final class DisplayBridge {
             failed.remove(index);
             report("Opening %s through Shizuku…", packageName);
             calls.execute(() -> {
-                String failure;
+                String[] answer;
                 try {
-                    if (next != previous) next.displayId = host.createPanel(index, next.reader.getSurface(), next.width, next.height, next.fps);
-                    failure = host.launch(index, next.displayId, packageName);
+                    if (next != previous) {
+                        next.displayId = host.createPanel(index, next.reader.getSurface(), next.width,
+                                next.height, next.fps, layout);
+                    }
+                    answer = host.launch(index, next.displayId, packageName);
                 } catch (Exception error) {
-                    failure = describe(error);
+                    answer = new String[] {describe(error), ""};
                 }
-                String result = failure;
+                String result = answer[0];
+                String mode = answer[1];
                 ui.post(() -> {
                     pending.remove(index);
                     if (stopAfterLaunch.remove(index)) {
@@ -474,7 +483,66 @@ public final class DisplayBridge {
                         releasePanel(previous);
                         slots.put(index, next);
                     }
-                    report("%s opened on Android display %s.", packageName, Integer.toString(next.displayId));
+                    next.hasFreeformApp |= isFreeform(mode);
+                    reportLaunch(packageName, next.displayId, mode);
+                });
+            });
+        });
+    }
+
+    private static boolean isFreeform(String mode) {
+        return "freeform".equals(mode) || "freeform-unresized".equals(mode);
+    }
+
+    private void reportLaunch(String name, int displayId, String mode) {
+        switch (mode) {
+            case "freeform":
+                report("%s opened in a resizable Android window.", name);
+                break;
+            case "freeform-unresized":
+                report("%s opened in a resizable window. Android did not apply the requested bounds.", name);
+                break;
+            case "unconfirmed":
+                report("Could not verify whether Android opened %s in a resizable window.", name);
+                break;
+            case "":
+                report("%s opened on Android display %s.", name, Integer.toString(displayId));
+                break;
+            default:
+                report("Android opened %s in %s mode instead of a resizable window.", name, mode);
+        }
+    }
+
+    public boolean canOpenAppOnPanel(int index) {
+        Slot slot = slots.get(index);
+        return slot != null && slot.hasFreeformApp && isAppPanel(index) && !pending.contains(index);
+    }
+
+    public void openAppOnPanel(int index, String packageName) {
+        ui.post(() -> {
+            if (!canOpenAppOnPanel(index)) {
+                report("This resizable screen is unavailable.");
+                return;
+            }
+            Slot slot = slots.get(index);
+            IPanelService owner = slot.owner;
+            int displayId = slot.displayId;
+            pending.add(index);
+            report("Opening %s on this screen…", packageName);
+            calls.execute(() -> {
+                String[] answer;
+                try {
+                    answer = owner.launch(index, displayId, packageName);
+                } catch (Exception error) {
+                    answer = new String[] {describe(error), ""};
+                }
+                String failure = answer[0];
+                String mode = answer[1];
+                ui.post(() -> {
+                    finishPanelOperation(index);
+                    if (closed || slots.get(index) != slot || slot.owner != owner) return;
+                    if (failure.isEmpty()) reportLaunch(packageName, displayId, mode);
+                    else report("Could not open app: %s", failure);
                 });
             });
         });
@@ -495,13 +563,14 @@ public final class DisplayBridge {
         IPanelService owner = previous.owner;
         if (closed || owner == null || owner != helper || slots.get(index) != previous
                 || (previous.width == width && previous.height == height)) {
-            finishResize(index);
+            finishPanelOperation(index);
             return;
         }
         Slot next = new Slot();
         next.width = width;
         next.height = height;
         next.fps = previous.fps;
+        next.hasFreeformApp = previous.hasFreeformApp;
         next.displayId = previous.displayId;
         next.owner = owner;
         try {
@@ -510,7 +579,7 @@ public final class DisplayBridge {
         } catch (RuntimeException error) {
             releasePanel(next);
             report("Could not resize app: %s", describe(error));
-            finishResize(index);
+            finishPanelOperation(index);
             return;
         }
         Surface surface = next.reader.getSurface();
@@ -530,12 +599,12 @@ public final class DisplayBridge {
                     releasePanel(next);
                     if (!closed && !result.isEmpty()) report("Could not resize app: %s", result);
                 }
-                finishResize(index);
+                finishPanelOperation(index);
             });
         });
     }
 
-    private void finishResize(int index) {
+    private void finishPanelOperation(int index) {
         pending.remove(index);
         if (stopAfterLaunch.remove(index)) {
             Slot slot = slots.remove(index);
@@ -602,6 +671,36 @@ public final class DisplayBridge {
     public int[] panelSize(int index) {
         Slot slot = slots.get(index);
         return slot == null ? new int[0] : new int[] {slot.width, slot.height};
+    }
+
+    public void inspectPanelFrame(int index, String title) {
+        ui.post(() -> {
+            if (closed || activity.isFinishing()) return;
+            Slot slot = slots.get(index);
+            byte[] pixels = slot == null ? null : slot.outputPixels;
+            if (pixels == null) {
+                report("Select an app with a visible picture first.");
+                return;
+            }
+            // Take a still from the ImageReader capture before the Godot texture upload.
+            Bitmap snapshot = Bitmap.createBitmap(slot.width, slot.height, Bitmap.Config.ARGB_8888);
+            snapshot.setDensity(Bitmap.DENSITY_NONE);
+            snapshot.copyPixelsFromBuffer(ByteBuffer.wrap(pixels));
+            ImageView image = new ImageView(activity);
+            image.setScaleType(ImageView.ScaleType.CENTER);
+            image.setImageBitmap(snapshot);
+            HorizontalScrollView horizontal = new HorizontalScrollView(activity);
+            horizontal.addView(image, new HorizontalScrollView.LayoutParams(slot.width, slot.height));
+            ScrollView vertical = new ScrollView(activity);
+            vertical.addView(horizontal, new ScrollView.LayoutParams(
+                    ScrollView.LayoutParams.MATCH_PARENT, slot.height));
+            String dimensions = slot.width + " × " + slot.height;
+            new AlertDialog.Builder(activity)
+                    .setTitle(title + " · " + dimensions)
+                    .setView(vertical)
+                    .setPositiveButton(android.R.string.ok, null)
+                    .show();
+        });
     }
 
     public byte[] pollPanelFrame(int index) {

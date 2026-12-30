@@ -3,6 +3,10 @@ extends "res://displays/display_panels.gd"
 const HUD = preload("res://displays/glasses_controls.gd")
 const Trackpad = preload("res://displays/phone_trackpad.gd")
 
+const STANDARD_LAYOUT := 0
+const RESIZABLE_LAYOUT := 1
+const COMPACT_LAYOUT := 2
+
 # KeyEvent codes shared by the phone controls and Android's external display window.
 const ANDROID_KEYS := {KEY_ESCAPE: 111, KEY_BACKSPACE: 67, KEY_TAB: 61, KEY_ENTER: 66,
 	KEY_KP_ENTER: 160, KEY_DELETE: 112, KEY_INSERT: 124, KEY_LEFT: 21, KEY_RIGHT: 22, KEY_UP: 19,
@@ -62,6 +66,7 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	_button(contents, "Present on selected display", _present)
 	_button(contents, "Stop external output", _stop_output)
 	_button(contents, "Connect Shizuku", func() -> void: java.connectShizuku())
+	add_button(contents, "Inspect app frame", _inspect_app_frame, java != null)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	contents.add_child(status)
 	if java == null:
@@ -73,6 +78,11 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	output_controls.hide()
 	_setup_trackpad()
 	set_process(java != null)
+
+
+func _inspect_app_frame() -> void:
+	if java != null:
+		java.inspectPanelFrame(panel_index.call(), tr("App frame at 1:1"))
 
 
 func _setup_trackpad() -> void:
@@ -226,6 +236,32 @@ func app_entries() -> Array:
 	return entries
 
 
+func app_layout_choices() -> PackedStringArray:
+	return [tr("Standard"), tr("Resizable window"), tr("Compact phone layout")]
+
+
+func app_layout(app: String) -> int:
+	var mode: Variant = output_preferences.get_value("android_app_layouts", app, STANDARD_LAYOUT)
+	return mode if mode is int and mode in [STANDARD_LAYOUT, RESIZABLE_LAYOUT, COMPACT_LAYOUT] else STANDARD_LAYOUT
+
+
+func set_app_layout(app: String, mode: int) -> void:
+	if app.is_empty() or mode not in [STANDARD_LAYOUT, RESIZABLE_LAYOUT, COMPACT_LAYOUT]:
+		return
+	output_preferences.set_value("android_app_layouts", app, mode)
+	output_preferences.save("user://display.cfg")
+
+
+func can_open_on_screen(id: int) -> bool:
+	return java != null and java.canOpenAppOnPanel(id)
+
+
+func open_on_screen(id: int, app: String) -> void:
+	if can_open_on_screen(id):
+		java.openAppOnPanel(id, app)
+		remember_app(app)
+
+
 func launch_app_panel(id: int, app: String) -> void:
 	restore_app_panel(id, app, false)
 
@@ -233,9 +269,10 @@ func launch_app_panel(id: int, app: String) -> void:
 func restore_app_panel(id: int, app: String, portrait: bool) -> void:
 	if java != null and id >= 0:
 		var size := screen_size(id)
-		if portrait:
+		var launch_layout := app_layout(app)
+		if portrait or launch_layout == COMPACT_LAYOUT:
 			size = Vector2i(size.y, size.x)
-		java.launchApp(id, app, size.x, size.y, capture_rate)
+		java.launchApp(id, app, size.x, size.y, capture_rate, launch_layout)
 
 
 func can_resize_window(id: int) -> bool:

@@ -125,6 +125,22 @@ func needs_launcher(_id: int) -> bool:
 	return false
 
 
+func can_open_on_screen(id: int) -> bool:
+	return needs_launcher(id)
+
+
+func app_layout_choices() -> PackedStringArray:
+	return []
+
+
+func app_layout(_app: String) -> int:
+	return 0
+
+
+func set_app_layout(_app: String, _mode: int) -> void:
+	pass
+
+
 func open_on_screen(_id: int, _app: String) -> void:
 	pass
 
