@@ -18,7 +18,9 @@ Choose a display and select **Present 3D scene**. Add a screen from the workspac
 
 ## Android external display
 
-Connect the glasses or monitor and select it under **Displays**. For installed apps, connect to your running Shizuku service in the same settings dialog. Open apps from the glasses toolbar. The phone’s **Trackpad** sends mouse and keyboard input to that toolbar and the selected app.
+Connect the glasses or monitor and select it under **Displays**. Start Shizuku in ADB mode to open installed apps from the glasses toolbar. RayLiminal connects automatically once permission is granted. The phone asks for permission the first time you open the app launcher. The phone’s **Trackpad** opens fullscreen in portrait. **Rotate** switches between portrait and landscape. **App** and **Layout** switch between using and arranging windows. **Open app**, **Recenter**, and **Window tools** are also available from the phone. Closing a RayLiminal screen closes the Android tasks on that virtual display.
+
+External output starts a foreground service to help Android retain the session when you leave the phone controls. Godot can pause frame updates when Android suspends its rendering surface, so continuous output with the screen locked is device-dependent and still needs verification.
 
 ## Linux screens
 

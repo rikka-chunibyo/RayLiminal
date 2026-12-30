@@ -43,6 +43,21 @@ if 'android.intent.category.LAUNCHER' not in text.split('<application', 1)[0]:
         text = text.replace('<queries>', '<queries>' + query, 1)
     else:
         text = text.replace('<application', '<queries>' + query + '</queries>\n    <application', 1)
+if 'io.github.rikkachunibyo.rayliminal.OutputSessionService' not in text:
+    text = text.replace('<application', '''<uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <application''', 1)
+    text = text.replace('</application>', '''    <service
+            android:name="io.github.rikkachunibyo.rayliminal.OutputSessionService"
+            android:exported="false"
+            android:stopWithTask="true"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Maintains a user-started wired external display workspace while the phone screen is off." />
+        </service>
+    </application>''', 1)
 if 'rikka.shizuku.ShizukuProvider' not in text:
     text = text.replace('</application>', '''    <provider
             android:name="rikka.shizuku.ShizukuProvider"

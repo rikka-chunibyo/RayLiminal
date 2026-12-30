@@ -5,7 +5,11 @@ const Trackpad = preload("res://displays/phone_trackpad.gd")
 
 var output_controls := HUD.new()
 var trackpad_button := Button.new()
-var trackpad_dialog := AcceptDialog.new()
+var trackpad_page := PanelContainer.new()
+var trackpad_landscape := false
+var previous_orientation := DisplayServer.SCREEN_SENSOR
+var previous_window_mode := Window.MODE_WINDOWED
+var previous_back_behavior := true
 var pad := Trackpad.new()
 var output_was_active := false
 var next_output_poll := 0
@@ -63,19 +67,30 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 func _setup_trackpad() -> void:
 	trackpad_button.text = "Trackpad"
 	trackpad_button.hide()
-	trackpad_button.pressed.connect(func() -> void: trackpad_dialog.popup_centered())
-	trackpad_dialog.title = "Trackpad"
-	trackpad_dialog.ok_button_text = "Done"
-	trackpad_dialog.visibility_changed.connect(func() -> void:
-		if not trackpad_dialog.visible:
-			pad.clear()
-	)
-	add_child(trackpad_dialog)
+	trackpad_button.pressed.connect(_open_trackpad)
+	get_window().go_back_requested.connect(_close_trackpad, CONNECT_DEFERRED)
+	var root := preview.get_parent() as Control
+	root.add_child(trackpad_page)
+	trackpad_page.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	trackpad_page.z_index = 10
+	trackpad_page.hide()
+	var margin := MarginContainer.new()
+	for side in ["left", "right", "top", "bottom"]:
+		margin.add_theme_constant_override("margin_" + side, 12)
+	trackpad_page.add_child(margin)
 	var stack := VBoxContainer.new()
-	stack.custom_minimum_size.x = 420
-	trackpad_dialog.add_child(stack)
+	stack.add_theme_constant_override("separation", 8)
+	margin.add_child(stack)
+	var header := HBoxContainer.new()
+	stack.add_child(header)
+	var heading := Label.new()
+	heading.text = "Trackpad"
+	heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header.add_child(heading)
+	_button(header, "Rotate", _rotate_trackpad)
+	_button(header, "Done", _close_trackpad)
 	pad.controls = output_controls
-	pad.custom_minimum_size.y = 200
+	pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stack.add_child(pad)
 	var caption := Label.new()
 	caption.text = "Swipe to move · Tap to click · Hold to drag"
@@ -85,6 +100,11 @@ func _setup_trackpad() -> void:
 	pad.add_child(caption)
 	var tools := HFlowContainer.new()
 	stack.add_child(tools)
+	_button(tools, "App", func() -> void: output_controls.fire_action(0))
+	_button(tools, "Layout", func() -> void: output_controls.fire_action(1))
+	_button(tools, "Open app", func() -> void: output_controls.fire_action(2))
+	_button(tools, "Recenter", func() -> void: output_controls.fire_action(4))
+	_button(tools, "Window tools", func() -> void: output_controls.fire_action(5))
 	_button(tools, "App Back", func() -> void:
 		if output_controls.show_apps:
 			output_controls.close_menu()
@@ -111,6 +131,43 @@ func _setup_trackpad() -> void:
 			typing.clear()
 	typing.text_submitted.connect(func(_text: String) -> void: submit.call())
 	_button(keyboard, "Send text", submit)
+
+
+func _open_trackpad() -> void:
+	if trackpad_page.visible:
+		return
+	previous_orientation = DisplayServer.screen_get_orientation()
+	previous_window_mode = get_window().mode
+	previous_back_behavior = get_tree().quit_on_go_back
+	get_tree().quit_on_go_back = false
+	trackpad_landscape = false
+	DisplayServer.screen_set_orientation(DisplayServer.SCREEN_PORTRAIT)
+	get_window().mode = Window.MODE_FULLSCREEN
+	trackpad_page.move_to_front()
+	trackpad_page.show()
+
+
+func _rotate_trackpad() -> void:
+	pad.clear()
+	trackpad_landscape = not trackpad_landscape
+	DisplayServer.screen_set_orientation(
+		DisplayServer.SCREEN_LANDSCAPE if trackpad_landscape else DisplayServer.SCREEN_PORTRAIT)
+
+
+func _close_trackpad() -> void:
+	if not trackpad_page.visible:
+		return
+	pad.clear()
+	trackpad_page.hide()
+	DisplayServer.virtual_keyboard_hide()
+	DisplayServer.screen_set_orientation(previous_orientation)
+	get_window().mode = previous_window_mode
+	get_tree().quit_on_go_back = previous_back_behavior
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(pad) and pad.is_node_ready():
+		pad.clear()
 
 
 func can_pin_apps() -> bool:
@@ -281,7 +338,7 @@ func _process(_delta: float) -> void:
 			output_started.emit()
 			output_controls.reset_pointer.call_deferred()
 		else:
-			trackpad_dialog.hide()
+			_close_trackpad()
 	if presenting:
 		var image := preview.get_texture().get_image()
 		if image == null or image.is_empty():

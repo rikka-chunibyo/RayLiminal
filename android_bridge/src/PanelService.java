@@ -20,6 +20,7 @@ import java.util.regex.Pattern;
 
 public final class PanelService extends IPanelService.Stub {
     private static final int SHELL_UID = 2000;
+    private static final int DESTROY_CONTENT_ON_REMOVAL = 1 << 8;
     private static final int TRUSTED_DISPLAY = 1 << 10; // AOSP VIRTUAL_DISPLAY_FLAG_TRUSTED.
     private static final Pattern PACKAGE = Pattern.compile("[a-zA-Z][a-zA-Z0-9_]*(?:\\.[a-zA-Z][a-zA-Z0-9_]*)+");
     private static final Pattern PRINTABLE = Pattern.compile("[A-Za-z0-9 @.,!?_+:/\\-]{1,160}");
@@ -48,7 +49,8 @@ public final class PanelService extends IPanelService.Stub {
         try {
             DisplayManager manager = shell.getSystemService(DisplayManager.class);
             int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                    | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY;
+                    | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+                    | DESTROY_CONTENT_ON_REMOVAL;
             if (shell.checkSelfPermission("android.permission.ADD_TRUSTED_DISPLAY")
                     == PackageManager.PERMISSION_GRANTED) flags |= TRUSTED_DISPLAY;
             String name = "RayLiminal app " + (index + 1);

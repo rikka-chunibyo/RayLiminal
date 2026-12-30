@@ -52,14 +52,26 @@ public final class DisplayBridge {
     private final Shizuku.UserServiceArgs serviceArgs;
     private volatile IPanelService helper;
     private boolean binding;
+    private int bindingAttempt;
+    private boolean permissionPending;
     private boolean closed;
     private static final int SHIZUKU_PERMISSION = 41;
+    private final Shizuku.OnBinderReceivedListener binderReceived =
+            () -> ui.post(() -> connectOnUi(!waiting.isEmpty()));
+    private final Shizuku.OnBinderDeadListener binderDead =
+            () -> ui.post(this::onShizukuDisconnected);
     private final Shizuku.OnRequestPermissionResultListener permission = (code, result) -> {
         if (code != SHIZUKU_PERMISSION) return;
         ui.post(() -> {
             if (closed) return;
-            if (result == PackageManager.PERMISSION_GRANTED) connectOnUi();
-            else report("Shizuku permission was declined.");
+            permissionPending = false;
+            if (result == PackageManager.PERMISSION_GRANTED) {
+                connectOnUi(false);
+            } else {
+                failed.addAll(waiting.keySet());
+                waiting.clear();
+                report("Shizuku permission was declined.");
+            }
         });
     };
     private final ServiceConnection connection = new ServiceConnection() {
@@ -73,15 +85,7 @@ public final class DisplayBridge {
         }
 
         @Override public void onServiceDisconnected(ComponentName name) {
-            ui.post(() -> {
-                if (closed || !binding) return;
-                helper = null;
-                binding = false;
-                for (Slot slot : slots.values()) {
-                    if (slot.owner != null) releasePanel(slot);
-                }
-                report("Shizuku disconnected. Check Shizuku and reconnect.");
-            });
+            ui.post(DisplayBridge.this::onShizukuDisconnected);
         }
     };
     private volatile String[] message = {"Connect a display or start a virtual panel."};
@@ -107,8 +111,10 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(6).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(7).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
+        Shizuku.addBinderDeadListener(binderDead);
+        Shizuku.addBinderReceivedListenerSticky(binderReceived);
     }
 
     public String[] status() {
@@ -185,6 +191,7 @@ public final class DisplayBridge {
                 if (presentation == window) {
                     presentation = null;
                     output = null;
+                    stopOutputSession();
                     report("External presentation ended.");
                 }
             });
@@ -193,6 +200,14 @@ public final class DisplayBridge {
                 presentation = window;
                 output = view;
                 report("Presenting on %s", target.getName());
+                try {
+                    Context context = activity.getApplicationContext();
+                    Intent session = new Intent(context, OutputSessionService.class);
+                    if (android.os.Build.VERSION.SDK_INT >= 26) context.startForegroundService(session);
+                    else context.startService(session);
+                } catch (RuntimeException error) {
+                    report("External output is running. Android refused background operation: %s", describe(error));
+                }
             } catch (RuntimeException error) {
                 report("Android refused the external presentation: %s", error.getClass().getSimpleName());
             }
@@ -207,8 +222,16 @@ public final class DisplayBridge {
         Presentation old = presentation;
         presentation = null;
         output = null;
-        if (old != null) old.dismiss();
+        if (old != null) {
+            old.dismiss();
+            stopOutputSession();
+        }
         report("External output stopped.");
+    }
+
+    private void stopOutputSession() {
+        Context context = activity.getApplicationContext();
+        context.stopService(new Intent(context, OutputSessionService.class));
     }
 
     public void presentFrame(byte[] pixels, int width, int height) {
@@ -277,31 +300,50 @@ public final class DisplayBridge {
     }
 
     public void connectShizuku() {
-        ui.post(this::connectOnUi);
+        ui.post(() -> connectOnUi(true));
     }
 
-    private void connectOnUi() {
-        if (closed || helper != null) return;
+    private void onShizukuDisconnected() {
+        permissionPending = false;
+        if (closed || !binding) return;
+        helper = null;
+        binding = false;
+        for (Slot slot : slots.values()) {
+            if (slot.owner != null) releasePanel(slot);
+        }
+        report("Shizuku disconnected. Check Shizuku and reconnect.");
+    }
+
+    private void connectOnUi(boolean interactive) {
+        if (closed || helper != null || binding) return;
         try {
             if (!Shizuku.pingBinder()) {
-                report("Start Shizuku in ADB mode, then tap Connect Shizuku.");
+                if (interactive) report("Start Shizuku in ADB mode to open apps.");
+                return;
+            }
+            if (Shizuku.isPreV11() || Shizuku.getUid() != 2000) {
+                if (interactive) report("This preview needs Shizuku started through ADB or Wireless Debugging.");
                 return;
             }
             if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
+                if (!interactive || permissionPending) return;
                 report("Allow RayLiminal in the Shizuku permission dialog.");
-                Shizuku.requestPermission(SHIZUKU_PERMISSION);
+                if (!Shizuku.shouldShowRequestPermissionRationale()) {
+                    Shizuku.requestPermission(SHIZUKU_PERMISSION);
+                    permissionPending = true;
+                } else {
+                    failed.addAll(waiting.keySet());
+                    waiting.clear();
+                    report("Shizuku permission was declined.");
+                }
                 return;
             }
-            if (Shizuku.getUid() != 2000) {
-                report("This preview needs Shizuku started through ADB or Wireless Debugging.");
-                return;
-            }
-            if (binding) return;
             binding = true;
+            int attempt = ++bindingAttempt;
             report("Connecting to Shizuku…");
             Shizuku.bindUserService(serviceArgs, connection);
             ui.postDelayed(() -> {
-                if (!closed && binding && helper == null) {
+                if (!closed && binding && helper == null && attempt == bindingAttempt) {
                     binding = false;
                     try {
                         Shizuku.unbindUserService(serviceArgs, connection, true);
@@ -321,7 +363,7 @@ public final class DisplayBridge {
             if (host == null) {
                 // Open the app once Shizuku answers instead of forgetting the request.
                 waiting.put(index, () -> launchApp(index, packageName, width, height, fps));
-                connectOnUi();
+                connectOnUi(true);
                 return;
             }
             if (pending.contains(index)) return;
@@ -458,6 +500,8 @@ public final class DisplayBridge {
             stopOutputOnUi();
             slots.forEach(this::releasePanel);
             slots.clear();
+            Shizuku.removeBinderReceivedListener(binderReceived);
+            Shizuku.removeBinderDeadListener(binderDead);
             Shizuku.removeRequestPermissionResultListener(permission);
             if (binding) {
                 try {
