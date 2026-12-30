@@ -85,6 +85,27 @@ func run() -> void:
 	toolbar.activate(1)
 	var on_screen := opened.size() == 3 and displays.on_screen == [[4, "kate.desktop"], 4]
 
-	var passed := asked and answered and readable and launcher and added and chooses and offered and on_screen
-	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added, chooses, offered, on_screen])
+	toolbar._open_workspace_tools(4)
+	toolbar.activate(toolbar.entries.find_custom(func(entry: Dictionary) -> bool: return entry.id == "performance"))
+	var toggled: bool = displays.performance_enabled and not toolbar.show_apps
+	displays.panel_ids.assign([4, 9, 11])
+	displays.apply_frame = func(_id: int, _texture: Texture2D, _ratio: float) -> void: pass
+	var pixels := PackedByteArray([255, 255, 255, 255])
+	var pixel_size := Vector2i.ONE
+	displays.upload_frame(4, pixels, pixel_size)
+	displays.upload_frame(4, pixels, pixel_size)
+	displays.upload_frame(9, pixels, pixel_size)
+	displays.upload_frame(9, PackedByteArray(), pixel_size)
+	displays._sample_start_ms -= 1000
+	var measured: bool = displays.sample_performance() and displays.screen_fps == {4: 2, 9: 1, 11: 0}
+	displays._sample_start_ms -= 1000
+	var idle: bool = displays.sample_performance() and displays.screen_fps == {4: 0, 9: 0, 11: 0}
+	await process_frame
+	await process_frame
+	toolbar._open_workspace_tools(4)
+	toolbar.activate(toolbar.entries.find_custom(func(entry: Dictionary) -> bool: return entry.id == "performance"))
+	var hidden: bool = not displays.performance_enabled and displays.screen_fps.is_empty()
+
+	var passed := asked and answered and readable and launcher and added and chooses and offered and on_screen and toggled and measured and idle and hidden
+	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added, chooses, offered, on_screen, toggled, measured, idle, hidden])
 	quit(0 if passed else 1)

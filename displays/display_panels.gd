@@ -30,6 +30,41 @@ var apply_frame: Callable
 var restore_panel: Callable
 var captured: Dictionary[int, ImageTexture] = {}
 
+var performance_enabled := false
+var render_fps := -1
+var screen_fps: Dictionary[int, int] = {}
+var _screen_frame_counts: Dictionary[int, int] = {}
+var _sample_start_ms := 0
+var _draws_at_sample := 0
+
+
+func set_performance_enabled(enabled: bool) -> void:
+	performance_enabled = enabled
+	render_fps = -1
+	screen_fps.clear()
+	_screen_frame_counts.clear()
+	_sample_start_ms = Time.get_ticks_msec()
+	_draws_at_sample = Engine.get_frames_drawn()
+
+
+## Counts renderer frames and newly uploaded screen textures over the same elapsed interval.
+func sample_performance() -> bool:
+	if not performance_enabled:
+		return false
+	var now := Time.get_ticks_msec()
+	var elapsed := now - _sample_start_ms
+	if elapsed < 1000:
+		return false
+	var draws := Engine.get_frames_drawn()
+	render_fps = roundi(1000.0 * (draws - _draws_at_sample) / elapsed)
+	screen_fps.clear()
+	for id in panel_ids:
+		screen_fps[id] = roundi(1000.0 * _screen_frame_counts.get(id, 0) / elapsed)
+	_screen_frame_counts.clear()
+	_draws_at_sample = draws
+	_sample_start_ms = now
+	return true
+
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	output_preferences.load("user://display.cfg")
@@ -70,11 +105,15 @@ func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i, ratio := 
 		captured[index] = ImageTexture.create_from_image(image)
 	else:
 		captured[index].update(image)
+	if performance_enabled:
+		_screen_frame_counts[index] = _screen_frame_counts.get(index, 0) + 1
 	apply_frame.call(index, captured[index], ratio)
 
 
 func restore_texture(index: int) -> void:
 	captured.erase(index)
+	_screen_frame_counts.erase(index)
+	screen_fps.erase(index)
 	restore_panel.call(index)
 
 

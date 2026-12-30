@@ -863,3 +863,21 @@ msgstr "在此屏幕搜索应用"
 
 msgid "Pinned"
 msgstr "已固定"
+
+msgid "Show performance"
+msgstr "显示运行状态"
+
+msgid "Hide performance"
+msgstr "关闭运行状态"
+
+msgid "Workspace FPS: %s"
+msgstr "工作区帧率：%s"
+
+msgid "Capture target: %d FPS"
+msgstr "捕获目标：%d FPS"
+
+msgid "%d FPS"
+msgstr "%d FPS"
+
+msgid "+%d more screens"
+msgstr "还有 %d 个屏幕"

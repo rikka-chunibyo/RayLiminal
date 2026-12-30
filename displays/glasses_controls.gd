@@ -76,6 +76,8 @@ func _process(_delta: float) -> void:
 	if not visible or not is_instance_valid(adapter):
 		return
 	_follow_view()
+	if adapter.sample_performance():
+		queue_redraw()
 	var pending: Dictionary = adapter.pending_window_choice()
 	if pending.is_empty() or pending.get("token") != handled_choice:
 		if pending != window_choice:
@@ -391,6 +393,9 @@ func activate(index := -1) -> void:
 		close_menu()
 		match id:
 			"workspace": _open_workspace_tools(panel)
+			"performance":
+				adapter.set_performance_enabled(not adapter.performance_enabled)
+				queue_redraw()
 			"window_tools": _open_window_tools(panel)
 			"keyboard": keyboard_visible = not keyboard_visible
 			"resolution": _open_resolution(panel)
@@ -570,6 +575,7 @@ func _open_workspace_tools(id: int) -> void:
 		{"id": "spacing", "label": tr("Increase window spacing"), "value": 1},
 		{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
 		{"id": "reset", "label": tr("Reset layout")},
+		{"id": "performance", "label": tr("Hide performance" if adapter.performance_enabled else "Show performance")},
 	]
 	entries.append_array(adapter.share_entries())
 	queue_redraw()
@@ -726,6 +732,8 @@ func _draw() -> void:
 		draw_rect(banner, INK)
 		draw_multiline_string(font, banner.position + Vector2(8, 5 + font.get_ascent(14)), message,
 			HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14, -1, TEXT)
+	if adapter.performance_enabled:
+		_draw_performance(font)
 	if not away.is_empty():
 		var bar := Rect2(left, 12, width, 34)
 		draw_rect(bar, MINT)
@@ -735,6 +743,38 @@ func _draw() -> void:
 	if started and draw_cursor:
 		draw_circle(cursor, 6.0, INK, true, -1, true)
 		draw_circle(cursor, 4.0, MINT, true, -1, true)
+
+
+func _draw_performance(font: Font) -> void:
+	var width := minf(size.x - 24.0, 284.0)
+	var top := 12.0 if away.is_empty() else 54.0
+	var row := 22.0
+	var available := floori((size.y - top - 70.0) / row)
+	if width < 100.0 or available < 2:
+		return
+	var render: int = adapter.render_fps
+	var lines: Array[String] = [
+		tr("Workspace FPS: %s") % (str(render) if render >= 0 else "—"),
+		tr("Capture target: %d FPS") % adapter.capture_rate,
+	]
+	var ids: Array[int] = adapter.panel_ids
+	var count := mini(ids.size(), maxi(0, available - 2))
+	if count < ids.size() and count > 0:
+		count -= 1 # Reserve one row to indicate screens beyond the available height.
+	for index in range(count):
+		var id := ids[index]
+		var label: String = adapter.window_title.call(id) if adapter.window_title.is_valid() else ""
+		if label.is_empty():
+			label = tr("Screen %d") % (index + 1)
+		var fps: int = adapter.screen_fps.get(id, -1)
+		lines.append("%s · %s" % [tr("%d FPS") % fps if fps >= 0 else "—", label])
+	if count < ids.size() and available > 2:
+		lines.append(tr("+%d more screens") % (ids.size() - count))
+	var box := Rect2(12, top, width, row * lines.size() + 12)
+	draw_style_box(surface_style, box)
+	for index in lines.size():
+		draw_string(font, box.position + Vector2(10, 23 + index * row), lines[index],
+			HORIZONTAL_ALIGNMENT_LEFT, width - 20, 16, MINT if index == 0 else TEXT)
 
 
 func _draw_dock(font: Font, left: float, width: float) -> void:
