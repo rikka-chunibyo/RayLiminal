@@ -935,3 +935,6 @@ msgstr "无法旋转此屏幕。"
 
 msgid "Windows rejected the display mode (%s)."
 msgstr "Windows 无法使用此显示模式（%s）。"
+
+msgid "Single-window output"
+msgstr "单窗口输出"

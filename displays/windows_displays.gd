@@ -21,6 +21,9 @@ func add_driver_controls(row: Container) -> void:
 	_refresh_driver()
 	install_button = add_button(row, "Install virtual display driver", _install_driver, not driver_ready)
 	install_status = Label.new()
+	install_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	install_status.custom_minimum_size.x = 240
+	install_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	install_status.hide()
 	row.add_child(install_status)
 

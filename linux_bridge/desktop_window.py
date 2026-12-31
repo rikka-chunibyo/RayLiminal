@@ -505,8 +505,9 @@ class Stream:
 
 def frame_pipeline(gst, source, width, height):
     """Pass on frames as they arrive, with no more pixels than chosen."""
+    # Scale the source first so color conversion only touches the delivered pixels.
     pipeline = gst.parse_launch(
-        f"{source} ! capsfilter name=source caps=video/x-raw ! videoconvert ! videoscale add-borders=false ! "
+        f"{source} ! capsfilter name=source caps=video/x-raw ! videoscale add-borders=false ! videoconvert ! "
         "capsfilter name=panel caps=video/x-raw,format=RGBA ! "
         "appsink name=frames max-buffers=1 drop=true sync=false"
     )

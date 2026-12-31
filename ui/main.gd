@@ -43,12 +43,14 @@ var status := Label.new()
 var source_names: Array[String] = []
 var desktop_output: SpatialOutput
 var desktop_screens: OptionButton
+var windows_single_window: CheckButton
 var windows_output_key := ""
 var windows_topology: Array[Rect2i] = []
 var windows_output_area := Rect2i()
 var next_windows_poll := 0
 var settings_stack: VBoxContainer
 var windows_view: TextureRect
+var windows_manager_screen := -1
 var windows_controls: GlassesControls
 var windows_position: Vector2i
 var windows_size: Vector2i
@@ -73,6 +75,13 @@ func _ready() -> void:
 	if testing:
 		settings_path = "user://smoke-layout-%d.cfg" % Time.get_ticks_usec()
 	var language_index := _load_language()
+	if OS.get_name() in ["Linux", "Windows"]:
+		# The desktop manager is a responsive layout, with no 1000 × 620 design canvas.
+		var window := get_window()
+		window.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+		if DisplayServer.get_name() != "headless" and window.mode == Window.MODE_WINDOWED:
+			var available := DisplayServer.screen_get_usable_rect(window.current_screen).size
+			window.size.x = mini(820, available.x) if available.x > 0 else 820
 	theme = WorkspaceTheme.make()
 	var stack := VBoxContainer.new()
 	settings_stack = stack
@@ -149,6 +158,15 @@ func _ready() -> void:
 	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
 		_setup_capture(settings_row)
 	_button(settings_row, "Shortcuts", _open_shortcuts)
+	if displays is WindowsDisplays:
+		windows_single_window = CheckButton.new()
+		windows_single_window.text = "Single-window output"
+		windows_single_window.button_pressed = displays.output_preferences.get_value("windows", "single_window", false)
+		settings_row.add_child(windows_single_window)
+		windows_single_window.toggled.connect(func(enabled: bool) -> void:
+			displays.output_preferences.set_value("windows", "single_window", enabled)
+			displays.output_preferences.save("user://display.cfg")
+		)
 	if OS.get_name() in ["Linux", "Android", "Windows"]:
 		driver_pose = RayNeoUsbPose.new()
 		driver_toggle = CheckButton.new()
@@ -193,6 +211,8 @@ func _ready() -> void:
 
 	if displays is LinuxDisplays or displays is AndroidDisplays:
 		_setup_preview(stack, settings_row)
+	elif displays is WindowsDisplays:
+		_resize_preview_window.call_deferred(stack, false)
 
 	save_timer.one_shot = true
 	save_timer.wait_time = 0.3
@@ -242,7 +262,7 @@ func _preview_can_pan() -> bool:
 
 func _resize_preview_window(stack: VBoxContainer, enabled: bool) -> void:
 	var window := get_window()
-	if OS.get_name() != "Linux" or DisplayServer.get_name() == "headless" or window.mode != Window.MODE_WINDOWED:
+	if OS.get_name() not in ["Linux", "Windows"] or DisplayServer.get_name() == "headless" or window.mode != Window.MODE_WINDOWED:
 		return
 	var contents := ceili(stack.get_combined_minimum_size().y)
 	var size := window.size
@@ -250,7 +270,7 @@ func _resize_preview_window(stack: VBoxContainer, enabled: bool) -> void:
 		size.y = maxi(preview_height, contents + 180)
 	else:
 		preview_height = maxi(preview_height, size.y)
-		size.y = contents
+		size.y = maxi(220, contents)
 	window.size = size
 
 
@@ -564,7 +584,9 @@ func _present_desktop_screen(target: int) -> void:
 		windows_output_area = _desktop_screen_rect(target)
 		displays.prepare_output(target)
 		var adapter_name := RenderingServer.get_video_adapter_name()
-		if adapter_name.contains("Microsoft Basic Render Driver") or "--single-window-output" in OS.get_cmdline_user_args():
+		var manager_screen := get_window().current_screen if windows_view == null or not windows_view.visible else windows_manager_screen
+		if target == manager_screen or windows_single_window.button_pressed or adapter_name.contains("Microsoft Basic Render Driver") \
+				or "--single-window-output" in OS.get_cmdline_user_args():
 			_present_windows_in_main_window(target)
 			return
 	desktop_output.present(scene, target)
@@ -575,9 +597,12 @@ func _present_desktop_screen(target: int) -> void:
 ## The Windows software renderer can leave a second native viewport blank.
 func _present_windows_in_main_window(target: int) -> void:
 	var window := get_window()
-	windows_position = window.position
-	windows_size = window.size
-	windows_mode = window.mode
+	if windows_view == null or not windows_view.visible:
+		windows_manager_screen = window.current_screen
+		windows_position = window.position
+		windows_size = window.size
+		windows_mode = window.mode
+	desktop_output.stop(false)
 	if windows_view == null:
 		windows_view = TextureRect.new()
 		windows_view.texture = scene.get_texture()
@@ -772,6 +797,9 @@ func _input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 		elif not (is_instance_valid(profile_dialog) and profile_dialog.visible):
 			if windows_controls.handle_event(event):
+				get_viewport().set_input_as_handled()
+			elif event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+				_stop_desktop_output()
 				get_viewport().set_input_as_handled()
 		return
 	if is_instance_valid(vr) and vr.active and is_instance_valid(vr.controls):

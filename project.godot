@@ -24,6 +24,7 @@ locale/translations=PackedStringArray("res://locale/zh_CN.po")
 [rendering]
 renderer/rendering_method="gl_compatibility"
 renderer/rendering_method.mobile="gl_compatibility"
+gl_compatibility/driver.windows="opengl3_angle"
 textures/vram_compression/import_etc2_astc=true
 environment/defaults/default_clear_color=Color(0.026, 0.036, 0.052, 1)
 
