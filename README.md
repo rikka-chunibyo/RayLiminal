@@ -69,9 +69,9 @@ Open **Window tools → Workspace → Show performance** on the spatial display 
 
 ## Windows screens
 
-For virtual screens, click **Install virtual display driver** in RayLiminal’s Windows manager and approve the Windows administrator prompt. This downloads and checks a pinned signed [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) package. A new installation provisions four virtual outputs. RayLiminal temporarily activates a spare output for **Add screen** and disconnects that output when you remove its screen or exit. If you already have the driver installed, RayLiminal uses its existing configuration and can capture an unused active virtual display when no inactive one is available.
+For virtual screens, open **Displays → Install virtual display driver** in RayLiminal’s Windows manager and approve the Windows administrator prompt. This downloads and checks a pinned signed [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) package. A new installation provisions four virtual outputs. RayLiminal temporarily activates a spare output for **Add screen** and disconnects that output when you remove its screen or exit. If you already have the driver installed, RayLiminal uses its existing configuration and can capture an unused active virtual display when no inactive one is available.
 
-Select the physical display for the workspace and click **Present 3D scene**, or enter VR. To use an existing monitor, choose **Window tools → Workspace → Capture existing display**. With no driver installed, **Add screen** opens the existing display list directly. All screens use your Windows desktop session, so you can move apps between them. Some apps require native desktop focus for shortcuts, title-bar movement, or raw input.
+Open **Displays**, select the physical display for the workspace, and click **Present 3D scene**, or enter VR. To use an existing monitor, choose **Window tools → Workspace → Capture existing display**. With no driver installed, **Add screen** opens the existing display list directly. All screens use your Windows desktop session, so you can move apps between them. Some apps require native desktop focus for shortcuts, title-bar movement, or raw input.
 
 ## RayNeo GT / GT Max head tracking
 

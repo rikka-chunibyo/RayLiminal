@@ -65,47 +65,7 @@ var managed_desktop := (
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	super.setup(view, selected, apply, restore)
-	var overlay := CanvasLayer.new()
-	overlay.layer = 3
-	add_child(overlay)
-	overlay.add_child(menu)
-	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu.color = Color(0.02, 0.04, 0.08, 0.65)
-	menu.hide()
-
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	menu.add_child(center)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size.x = 480
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#192332")
-	style.set_corner_radius_all(12)
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		style.set_content_margin(side, 18)
-	panel.add_theme_stylebox_override("panel", style)
-	center.add_child(panel)
-
-	var contents := VBoxContainer.new()
-	contents.add_theme_constant_override("separation", 10)
-	panel.add_child(contents)
-	var title_row := HBoxContainer.new()
-	contents.add_child(title_row)
-	var title := Label.new()
-	title.text = "Linux displays"
-	title.add_theme_font_size_override("font_size", 22)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_row.add_child(title)
-	add_button(title_row, "Done", menu.hide)
-
-	contents.add_child(screens)
-	screens.allow_reselect = true
-	screens.item_activated.connect(func(_index: int) -> void: _present())
-	var output := HBoxContainer.new()
-	contents.add_child(output)
-	add_button(output, "Present 3D scene", _present)
-	add_button(output, "Stop output", spatial_output.stop)
+	var contents := build_display_menu(menu, screens, _present, spatial_output.stop)
 	if managed_desktop:
 		add_button(contents, "Screen permissions", manage_screen_consent)
 	spatial_output.stopped.connect(func() -> void: remember_output("linux", null))

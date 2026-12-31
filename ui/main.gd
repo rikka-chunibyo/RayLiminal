@@ -42,7 +42,8 @@ var language := OptionButton.new()
 var status := Label.new()
 var source_names: Array[String] = []
 var desktop_output: SpatialOutput
-var desktop_screens: OptionButton
+var desktop_screens: ItemList
+var desktop_menu: ColorRect
 var windows_single_window: CheckButton
 var windows_output_key := ""
 var windows_topology: Array[Rect2i] = []
@@ -143,14 +144,20 @@ func _ready() -> void:
 			desktop_output.shortcut_closes = true
 			displays.output = desktop_output
 			desktop_output.stopped.connect(func() -> void: windows_output_key = "")
-		desktop_screens = OptionButton.new()
-		header.add_child(desktop_screens)
-		_refresh_desktop_screens()
-		desktop_screens.get_popup().about_to_popup.connect(_refresh_desktop_screens)
-		_button(header, "Present 3D scene", _present_desktop)
-		_button(header, "Stop output", _stop_desktop_output)
+		desktop_menu = ColorRect.new()
+		desktop_screens = ItemList.new()
+		var contents := displays.build_display_menu(desktop_menu, desktop_screens, _present_desktop, _stop_desktop_output)
+		_button(header, "Displays", _open_desktop_menu)
 		if displays is WindowsDisplays:
-			displays.add_driver_controls(header)
+			windows_single_window = CheckButton.new()
+			windows_single_window.text = "Single-window output"
+			windows_single_window.button_pressed = displays.output_preferences.get_value("windows", "single_window", false)
+			contents.add_child(windows_single_window)
+			windows_single_window.toggled.connect(func(enabled: bool) -> void:
+				displays.output_preferences.set_value("windows", "single_window", enabled)
+				displays.output_preferences.save("user://display.cfg")
+			)
+			displays.add_driver_controls(contents)
 	if displays is AndroidDisplays:
 		header.add_child(displays.trackpad_button)
 
@@ -158,15 +165,7 @@ func _ready() -> void:
 	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
 		_setup_capture(settings_row)
 	_button(settings_row, "Shortcuts", _open_shortcuts)
-	if displays is WindowsDisplays:
-		windows_single_window = CheckButton.new()
-		windows_single_window.text = "Single-window output"
-		windows_single_window.button_pressed = displays.output_preferences.get_value("windows", "single_window", false)
-		settings_row.add_child(windows_single_window)
-		windows_single_window.toggled.connect(func(enabled: bool) -> void:
-			displays.output_preferences.set_value("windows", "single_window", enabled)
-			displays.output_preferences.save("user://display.cfg")
-		)
+
 	if OS.get_name() in ["Linux", "Android", "Windows"]:
 		driver_pose = RayNeoUsbPose.new()
 		driver_toggle = CheckButton.new()
@@ -209,10 +208,8 @@ func _ready() -> void:
 		vr_status.free()
 		vr_button.free()
 
-	if displays is LinuxDisplays or displays is AndroidDisplays:
+	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
 		_setup_preview(stack, settings_row)
-	elif displays is WindowsDisplays:
-		_resize_preview_window.call_deferred(stack, false)
 
 	save_timer.one_shot = true
 	save_timer.wait_time = 0.3
@@ -543,25 +540,38 @@ func _button(row: Container, caption: String, action: Callable) -> Button:
 	return button
 
 
+func _open_desktop_menu() -> void:
+	_refresh_desktop_screens()
+	desktop_menu.show()
+	desktop_screens.grab_focus()
+
+
+func _selected_desktop_screen() -> Dictionary:
+	var selection := desktop_screens.get_selected_items()
+	return desktop_screens.get_item_metadata(selection[0]) if not selection.is_empty() else {}
+
+
 func _refresh_desktop_screens() -> void:
-	var previous := desktop_screens.get_selected_id()
+	var previous := _selected_desktop_screen()
 	var excluded: Array[int] = displays.virtual_output_screens() if displays is WindowsDisplays else []
 	desktop_screens.clear()
 	var current := get_window().current_screen
 	var suggested := 0
+	var matching := -1
 	for index in range(DisplayServer.get_screen_count()):
 		if index in excluded:
 			continue
-		var size := DisplayServer.screen_get_size(index)
+		var area := _desktop_screen_rect(index)
 		var item := desktop_screens.item_count
-		desktop_screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y], index)
-		desktop_screens.set_item_metadata(item, _desktop_screen_rect(index))
-		if desktop_screens.get_item_id(suggested) == current:
+		desktop_screens.add_item(tr("Display %d · %d × %d") % [index + 1, area.size.x, area.size.y])
+		desktop_screens.set_item_metadata(item, {"index": index, "area": area})
+		if desktop_screens.get_item_metadata(suggested).index == current:
 			suggested = item
-	if desktop_screens.item_count:
-		var same := desktop_screens.get_item_index(previous)
-		desktop_screens.select(same if same >= 0 else suggested)
-	desktop_screens.disabled = desktop_screens.item_count == 0
+		if previous.get("area") == area:
+			matching = item
+	desktop_screens.custom_minimum_size.y = 8 + 28 * clampi(desktop_screens.item_count, 1, 4)
+	if desktop_screens.item_count > 0:
+		desktop_screens.select(matching if matching >= 0 else suggested)
 
 
 func _desktop_screen_rect(index: int) -> Rect2i:
@@ -569,11 +579,12 @@ func _desktop_screen_rect(index: int) -> Rect2i:
 
 
 func _present_desktop() -> void:
-	var target := desktop_screens.get_selected_id()
-	var original: Variant = desktop_screens.get_selected_metadata()
+	var original := _selected_desktop_screen()
 	_refresh_desktop_screens()
-	if target < 0 or desktop_screens.get_selected_id() != target or original != _desktop_screen_rect(target):
+	if original.is_empty() or _selected_desktop_screen() != original:
 		return
+	var target: int = original.index
+	desktop_menu.hide()
 	if displays is WindowsDisplays:
 		windows_output_key = displays.output_key(target)
 	_present_desktop_screen(target)
@@ -618,6 +629,8 @@ func _present_windows_in_main_window(target: int) -> void:
 		windows_view.resized.connect(_resize_windows_view)
 		window.focus_exited.connect(windows_controls.cancel_drag)
 	settings_stack.hide()
+	if workspace_preview != null:
+		workspace_preview.set_enabled(false)
 	windows_view.show()
 	displays.output = window
 	window.mode = Window.MODE_WINDOWED
@@ -643,6 +656,8 @@ func _stop_desktop_output(forget := true) -> void:
 	windows_controls.close_menu()
 	windows_view.hide()
 	settings_stack.show()
+	if workspace_preview != null:
+		workspace_preview.set_enabled(displays.output_preferences.get_value("interface", "preview", false) == true)
 	scene.render_target_update_mode = SubViewport.UPDATE_DISABLED
 	displays.output = desktop_output
 	var window := get_window()
@@ -791,6 +806,10 @@ func _rotate(degrees: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
+	if desktop_menu != null and desktop_menu.visible and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+		desktop_menu.hide()
+		get_viewport().set_input_as_handled()
+		return
 	if windows_view != null and windows_view.visible:
 		if desktop_output._is_close_shortcut(event):
 			_stop_desktop_output()
