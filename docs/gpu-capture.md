@@ -23,6 +23,8 @@ RAYLIMINAL_GPU_EXTENSION=/tmp/rayliminal-gpu-build/rayliminal_gpu.gdextension \
 
 Use **Add screen** for a KDE virtual monitor, or share a desktop window or monitor through the workspace menu. If negotiation or import fails, the helper reopens the same approved portal stream with the existing CPU pipeline. Rotation and resolution changes switch that screen to the existing pipeline for the rest of its session. Input sent through the portal works while DMA-BUF capture is active. The GPU path uses the compositor’s native frame size.
 
+The performance overlay shows **PipeWire FPS** for each portal capture. It counts video buffers received before app-side conversion or frame pacing. It ignores corrupted buffers and duplicate sequence numbers when available. Sequence gaps do not count as delivered frames. **Capture FPS** counts frames RayLiminal actually publishes to its workspace. Unchanged content can produce fewer PipeWire frames.
+
 The standalone probe requests one frame and prints the renderer and size.
 
 Build from the repository root with EGL and GLES development libraries. The probe also needs GStreamer with its PipeWire plugin and the GstVideo and GstAllocators Python introspection bindings.

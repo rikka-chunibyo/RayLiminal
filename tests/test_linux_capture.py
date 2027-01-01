@@ -245,6 +245,28 @@ class CaptureRequestTests(unittest.TestCase):
             self.assertEqual(list(request.parent.iterdir()), [])
 
 
+class PipeWireRateTests(unittest.TestCase):
+    def test_counts_delivered_video_buffers_and_reports_stalls_and_reconnects(self):
+        with tempfile.TemporaryDirectory() as name, patch("desktop_window.time.monotonic") as clock:
+            path = Path(name) / "pipewire-fps.json"
+            clock.return_value = 10.0
+            rate = desktop_window.PipeWireRate(path)
+            for sequence in (100, 101, 103, 103):
+                rate.record(sequence)
+            clock.return_value = 11.1
+            rate.sample()
+            self.assertEqual(json.loads(path.read_text()), 3)
+            clock.return_value = 12.2
+            rate.sample()
+            self.assertEqual(json.loads(path.read_text()), 0)
+            rate.reset()
+            rate.record(800)
+            rate.record(2**64 - 1)
+            clock.return_value = 13.3
+            rate.sample()
+            self.assertEqual(json.loads(path.read_text()), 2)
+
+
 class CaptureTests(unittest.TestCase):
     size = (4, 2)
     pixels = bytes(range(32))
@@ -271,7 +293,9 @@ class CaptureTests(unittest.TestCase):
         source = types.SimpleNamespace(set_property=lambda name, value: None, get_static_pad=lambda name: types.SimpleNamespace(
             get_current_caps=lambda: caps_of((1080, 1920)), add_probe=lambda kind, call: probes.append(call)))
         panel = types.SimpleNamespace(set_property=lambda name, value: panel_caps.append(value))
-        elements = {"source": source, "panel": panel, "frames": types.SimpleNamespace(emit=pull)}
+        pipewire = types.SimpleNamespace(get_static_pad=lambda name: types.SimpleNamespace(
+            add_probe=lambda kind, call: None))
+        elements = {"source": source, "pipewire": pipewire, "panel": panel, "frames": types.SimpleNamespace(emit=pull)}
         pipeline = types.SimpleNamespace(
             set_state=lambda state: 1, get_by_name=elements.get,
             get_bus=lambda: types.SimpleNamespace(pop_filtered=lambda events: None))

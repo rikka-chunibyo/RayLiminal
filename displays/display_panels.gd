@@ -67,6 +67,10 @@ func sample_performance() -> bool:
 	return true
 
 
+func pipewire_fps(_id: int) -> int:
+	return -1
+
+
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	output_preferences.load("user://display.cfg")
 	var saved_bindings := {}

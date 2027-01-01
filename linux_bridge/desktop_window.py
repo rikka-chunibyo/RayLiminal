@@ -439,6 +439,50 @@ class VirtualMonitor:
             self.wait(self.is_ready, 2)
 
 
+class PipeWireRate:
+    """Sample source buffers before conversion, pacing, or Godot's texture import."""
+
+    def __init__(self, path):
+        self.path = path
+        self.reset()
+
+    def reset(self):
+        self.sequence = None
+        self.frames = self.last_frames = 0
+        self.last_sample = time.monotonic()
+
+    def record(self, sequence):
+        if sequence == 2**64 - 1:  # GST_BUFFER_OFFSET_NONE
+            sequence = None
+        if sequence is None or sequence != self.sequence:
+            self.frames += 1
+        self.sequence = sequence
+
+    def attach(self, pipeline, gst):
+        self.reset()
+
+        def count(_pad, info):
+            buffer = info.get_buffer()
+            if buffer is not None and not buffer.has_flags(gst.BufferFlags.CORRUPTED):
+                self.record(buffer.offset)
+            return gst.PadProbeReturn.OK
+
+        pipeline.get_by_name("pipewire").get_static_pad("src").add_probe(gst.PadProbeType.BUFFER, count)
+
+    def sample(self):
+        now = time.monotonic()
+        elapsed = now - self.last_sample
+        if elapsed < 1:
+            return
+        frames = self.frames
+        fps = round((frames - self.last_frames) / elapsed)
+        self.last_frames, self.last_sample = frames, now
+        try:
+            write_json(self.path, fps)
+        except OSError:
+            pass  # A telemetry file must not bring down capture.
+
+
 class Stream:
     """The picture of a shared source.
 
@@ -446,9 +490,10 @@ class Stream:
     A new connection to the same stream works, so make one after every change.
     """
 
-    def __init__(self, portal, gst, node, width, height, monitor=None):
+    def __init__(self, portal, gst, node, width, height, monitor=None, rate=None):
         self.portal, self.gst, self.node, self.monitor = portal, gst, node, monitor
         self.width, self.height = width, height
+        self.rate = rate
         self.pipeline = self.fd = None
         self.tries = 0
         try:
@@ -461,7 +506,9 @@ class Stream:
         self.close()
         self.fd = self.portal.remote()
         self.pipeline, self.sink = frame_pipeline(
-            self.gst, f"pipewiresrc fd={self.fd} path={self.node}", self.width, self.height)
+            self.gst, f"pipewiresrc name=pipewire fd={self.fd} path={self.node}", self.width, self.height)
+        if self.rate is not None:
+            self.rate.attach(self.pipeline, self.gst)
         self.source = self.pipeline.get_by_name("source")
         self.bus = self.pipeline.get_bus()
         self.pixels = self.monitor and self.monitor.pixels
@@ -555,6 +602,8 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
     node = portal.open()
     stream = None
 
+    frame_path = frame_path or directory / "frame.rgba"
+    rate = PipeWireRate(frame_path.with_name(frame_path.stem + "-pipewire-fps.json"))
     restart_request = directory / "restart-capture"
     restarting = False
 
@@ -611,7 +660,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             try:
                 gpu_stream(portal, gst, gpu_socket, node=node, fps=fps, on_frame=gpu_started,
                            stop_when=mode_changed, service_input=forward_pending_input if workspace else None,
-                           restart_when=restart_requested)
+                           restart_when=restart_requested, rate=rate)
             except (RuntimeError, ValueError, TypeError, ImportError, OSError, struct.error, portal.glib.Error) as error:
                 print(f"GPU capture unavailable. Falling back to CPU capture: {error}", file=sys.stderr)
             finally:
@@ -619,7 +668,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             if portal.closed or portal.cancelled:
                 return
         try:
-            stream = Stream(portal, gst, node, width, height, monitor)
+            stream = Stream(portal, gst, node, width, height, monitor, rate)
         except (RuntimeError, OSError, portal.glib.Error) as error:
             if not restarting:
                 raise
@@ -632,7 +681,6 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         pixels = picture = None
         shown = False
         first_frame_deadline = time.monotonic() + 15
-        frame_path = frame_path or directory / "frame.rgba"
         pending = frame_path.with_suffix(".tmp")
         pacer = FramePacer(fps)
         turn_request = directory / "turn.json"
@@ -652,7 +700,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 pixels = picture = None
                 first_frame_deadline = time.monotonic() + 15
                 try:
-                    stream = Stream(portal, gst, node, width, height, monitor)
+                    stream = Stream(portal, gst, node, width, height, monitor, rate)
                 except (RuntimeError, OSError, portal.glib.Error) as error:
                     report_restart_failure(error)
             if stream is None:
@@ -691,6 +739,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 stream.check()
             if workspace:
                 forward_pending_input()
+            rate.sample()
             # The sink always holds the newest frame, so pacing here never loses the last one.
             wait = pacer.wait(time.monotonic())
             if wait > 0:
@@ -738,6 +787,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             monitor.close()
         if stream:
             stream.close()
+        rate.path.unlink(missing_ok=True)
 
 
 def key_label(keys):

@@ -775,7 +775,13 @@ func _draw_performance(font: Font) -> void:
 		if label.is_empty():
 			label = tr("Screen %d") % (index + 1)
 		var fps: int = adapter.screen_fps.get(id, -1)
-		lines.append("%s · %s" % [tr("%d FPS") % fps if fps >= 0 else "—", label])
+		var source_fps: int = adapter.pipewire_fps(id)
+		if source_fps >= 0:
+			width = minf(size.x - 24.0, 410.0)
+			var capture := tr("Capture %d FPS") % fps if fps >= 0 else "—"
+			lines.append("%s · %s · %s" % [capture, tr("PipeWire %d FPS") % source_fps, label])
+		else:
+			lines.append("%s · %s" % [tr("%d FPS") % fps if fps >= 0 else "—", label])
 	if count < ids.size() and available > 2:
 		lines.append(tr("+%d more screens") % (ids.size() - count))
 	var box := Rect2(12, top, width, row * lines.size() + 12)

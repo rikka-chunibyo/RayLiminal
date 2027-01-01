@@ -1002,3 +1002,6 @@ msgstr "重新安装"
 
 msgid "Later"
 msgstr "以后"
+
+msgid "Capture %d FPS"
+msgstr "捕获 %d FPS"

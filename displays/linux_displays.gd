@@ -53,6 +53,7 @@ var frames_dir := ""
 var pid := -1
 var request_id := 0
 var frame_ids: Dictionary[int, int] = {}
+var pipewire_rates: Dictionary[int, int] = {}
 var source_sizes: Dictionary[int, Dictionary] = {}
 var active: Array = []
 var desktop_windows: Array = []
@@ -938,6 +939,25 @@ func _clear_backend() -> void:
 	failed_launches.clear()
 	pid = -1
 	set_process(false)
+
+
+func sample_performance() -> bool:
+	if not super.sample_performance():
+		return false
+	pipewire_rates.clear()
+	var now := Time.get_unix_time_from_system()
+	for id: int in active:
+		var path := frames_dir.path_join("panel-%d-pipewire-fps.json" % id)
+		var modified := FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
+		if modified > 0 and now - modified < 3.0:
+			var value := FileAccess.get_file_as_string(path).strip_edges()
+			if value.is_valid_int():
+				pipewire_rates[id] = value.to_int()
+	return true
+
+
+func pipewire_fps(id: int) -> int:
+	return pipewire_rates.get(id, -1) if screen_fps.has(id) and id in active else -1
 
 
 func output_status() -> String:
