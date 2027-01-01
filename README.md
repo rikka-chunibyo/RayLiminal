@@ -45,7 +45,7 @@ To change one screen, click it and open **Window tools → Screen resolution** i
 
 ### Plasma spatial pointer
 
-On Plasma Wayland, **Setup → Install required components** installs a matching bundled pointer effect or builds it against the locally installed KWin development packages. KWin requires a pointer plugin for its exact version. Run Setup again after a KWin update if the effect stops loading. To build it manually:
+On Plasma Wayland, **Setup → Install required components** installs a matching bundled pointer effect or builds it against the locally installed KWin development packages. KWin requires a pointer plugin for its exact version. On startup after a KWin update, RayLiminal prompts to rebuild the installed pointer once the new KWin session is running. You can also rebuild from Setup. To build it manually:
 
 ```sh
 cmake -S linux_bridge/kwin_effect -B build/kwin-pointer

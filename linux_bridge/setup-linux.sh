@@ -2,7 +2,7 @@
 # Run from the source tree. The app also carries a copy for its own setup buttons.
 set -euo pipefail
 
-script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" && pwd)"
 
 as_root() {
     if (( EUID == 0 )); then
@@ -106,22 +106,49 @@ setup_tracking() {
     echo 'RayLiminal USB permissions installed. Unplug the glasses and reconnect them.'
 }
 
+kwin_version() {
+    kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }'
+}
+
+kwin_pointer_path() {
+    local plugin_dir
+    if command -v qtpaths6 >/dev/null; then
+        plugin_dir="$(qtpaths6 --plugin-dir)" || return
+    elif [[ "$(uname -m)" == x86_64 && -d /usr/lib/x86_64-linux-gnu/qt6/plugins ]]; then
+        plugin_dir=/usr/lib/x86_64-linux-gnu/qt6/plugins
+    else
+        return 1
+    fi
+    [[ -n "$plugin_dir" ]] || return 1
+    printf '%s/kwin/effects/plugins/rayliminal-pointer.so\n' "$plugin_dir"
+}
+
+kwin_pointer_update() {
+    local current plugin info
+    current="$(kwin_version)" || return 0
+    plugin="$(kwin_pointer_path)" || return 0
+    [[ -n "$current" && -f "$plugin" && -r "$plugin" ]] || return 0
+    pointer_matches "$plugin" "$current" && return 0
+    # A package update can finish while the previous compositor is still running.
+    info="$(gdbus call --session --timeout 2 --dest org.kde.KWin --object-path /KWin \
+        --method org.kde.KWin.supportInformation 2>/dev/null)" || return 0
+    local newline='\n'
+    if [[ "$info" == *"${newline}KWin version: ${current}${newline}"* ]]; then
+        printf '%s\n' "$current"
+    fi
+}
+
 setup_kwin_pointer() {
-    local bundle="$1" version current plugin_dir
-    current="$(kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }')"
+    local bundle="$1" version current plugin
+    current="$(kwin_version)" || current=""
     if [[ -z "$current" ]]; then
         echo 'Could not determine the installed KWin version.' >&2
         return 1
     fi
-    if command -v qtpaths6 >/dev/null; then
-        plugin_dir="$(qtpaths6 --plugin-dir)"
-    elif [[ "$(uname -m)" == x86_64 && -d /usr/lib/x86_64-linux-gnu/qt6/plugins ]]; then
-        plugin_dir=/usr/lib/x86_64-linux-gnu/qt6/plugins
-    else
-        echo 'Could not find the Qt 6 plugin directory.'
+    plugin="$(kwin_pointer_path)" || {
+        echo 'Could not find the Qt 6 plugin directory.' >&2
         return 1
-    fi
-    local plugin="$plugin_dir/kwin/effects/plugins/rayliminal-pointer.so"
+    }
     if pointer_matches "$plugin" "$current"; then
         load_kwin_pointer
         return
@@ -258,6 +285,7 @@ case "${1:-}" in
         fi
         exit ;;
     --check) check_dependencies; exit ;;
+    --pointer-update) kwin_pointer_update; exit ;;
     --check-kwin-pointer) pointer_matches "${2:?Expected the effect file}" "${3:?Expected the KWin version}"; exit ;;
     --tracking) setup_tracking; exit ;;
     --kwin-pointer) setup_kwin_pointer "${2:?Expected the effect bundle directory}"; exit ;;

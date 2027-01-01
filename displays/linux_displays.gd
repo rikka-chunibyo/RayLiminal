@@ -43,6 +43,7 @@ var tracking_notice := ""
 var setup_option := ""
 var setup_pid := -1
 var setup_directory := ""
+var pointer_update_query: Thread
 var dependency_problem := ""
 var missing_dependencies := PackedStringArray()
 var screens := ItemList.new()
@@ -107,13 +108,51 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_timer.wait_time = 0.3
 	setup_timer.autostart = true
 	setup_timer.timeout.connect(_poll_setup)
+	setup_timer.timeout.connect(_poll_pointer_update)
 	setup_timer.timeout.connect(_restore_output)
 	setup_timer.timeout.connect(_poll_placement)
 	add_child(setup_timer)
 	setup_dialog = build_setup_dialog(setup_notice)
 	set_process(false)
-	if not managed_desktop:
+	if managed_desktop and DisplayServer.get_name().to_lower() == "wayland":
+		pointer_update_query = Thread.new()
+		if pointer_update_query.start(_query_pointer_update.bind(FileAccess.get_file_as_string(SETUP_HELPER))) != OK:
+			pointer_update_query = null
+	elif not managed_desktop:
 		_refresh_apps()
+
+
+func _query_pointer_update(source: String) -> String:
+	if source.is_empty():
+		return ""
+	var output: Array = []
+	if OS.execute("bash", ["-c", source, "rayliminal-setup", "--pointer-update"], output) != 0:
+		return ""
+	return "".join(output).strip_edges()
+
+
+func _poll_pointer_update() -> void:
+	if pointer_update_query == null or pointer_update_query.is_alive() or setup_pid > 0 or setup_dialog.visible:
+		return
+	var version: String = pointer_update_query.wait_to_finish()
+	pointer_update_query = null
+	if version.is_empty():
+		return
+	var dialog := ConfirmationDialog.new()
+	dialog.title = tr("KDE pointer needs an update")
+	dialog.dialog_text = tr("KWin %s is running. Rebuild the RayLiminal pointer for this version?") % version
+	dialog.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	dialog.get_label().custom_minimum_size.x = 400
+	dialog.ok_button_text = tr("Rebuild")
+	dialog.cancel_button_text = tr("Later")
+	dialog.confirmed.connect(func() -> void:
+		dialog.queue_free()
+		open_setup()
+		_run_setup(POINTER_SETUP)
+	)
+	dialog.canceled.connect(dialog.queue_free)
+	add_child(dialog)
+	dialog.popup_centered()
 
 
 func open_setup() -> void:
@@ -256,6 +295,8 @@ func _report_setup(message: String) -> void:
 		tracking_setup_changed.emit()
 	elif setup_option == POINTER_SETUP:
 		status.text = message
+		setup_hint.text = message
+		setup_hint.show()
 	else:
 		setup_hint.text = message
 
@@ -519,6 +560,8 @@ func _finish_app_query() -> void:
 
 func _exit_tree() -> void:
 	_finish_app_query()
+	if pointer_update_query != null:
+		pointer_update_query.wait_to_finish()
 
 
 func app_entries() -> Array:

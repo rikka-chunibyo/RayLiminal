@@ -66,6 +66,41 @@ class PointerAndShortcutTests(unittest.TestCase):
             self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.7").returncode, 1)
             self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.70").returncode, 0)
 
+    def test_pointer_update_waits_for_the_new_kwin_session(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            plugin_directory = folder / "plugins"
+            effect_directory = plugin_directory / "kwin/effects/plugins"
+            effect_directory.mkdir(parents=True)
+            effect = effect_directory / "rayliminal-pointer.so"
+            fake = folder / "bin"
+            fake.mkdir()
+            commands = {
+                "kwin_wayland": 'echo "kwin 6.6.8"',
+                "qtpaths6": 'printf "%s\\n" "$TEST_PLUGIN_DIRECTORY"',
+                "gdbus": 'printf "%s" "Info\\\\nKWin version: $TEST_RUNNING_VERSION\\\\nQt version: 6.10\\\\n"',
+            }
+            for executable, command in commands.items():
+                path = fake / executable
+                path.write_text(f"#!/bin/sh\n{command}\n")
+                path.chmod(0o755)
+
+            def probe(running):
+                env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}",
+                           TEST_PLUGIN_DIRECTORY=str(plugin_directory), TEST_RUNNING_VERSION=running)
+                source = (BRIDGE / "setup-linux.sh").read_text()
+                result = subprocess.run(["bash", "-c", source, "rayliminal-setup", "--pointer-update"],
+                                        env=env, capture_output=True, text=True, timeout=3, check=True)
+                return result.stdout.strip()
+
+            effect.write_bytes(b"org.kde.kwin.EffectPluginFactory6.6.7\x00")
+            self.assertEqual(probe("6.6.7"), "")
+            self.assertEqual(probe("6.6.8"), "6.6.8")
+            effect.write_bytes(b"org.kde.kwin.EffectPluginFactory6.6.8\x00")
+            self.assertEqual(probe("6.6.8"), "")
+            effect.unlink()
+            self.assertEqual(probe("6.6.8"), "")
+
     def test_unmanaged_non_file_shortcut_is_not_opened_or_removed(self):
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name) / "applications"

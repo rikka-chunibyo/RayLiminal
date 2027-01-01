@@ -990,3 +990,15 @@ msgstr "已移除 RayLiminal 启动项。"
 
 msgid "Windows virtual screen disconnected."
 msgstr "Windows 虚拟屏幕已断开。"
+
+msgid "KDE pointer needs an update"
+msgstr "KDE 指针需要更新"
+
+msgid "KWin %s is running. Rebuild the RayLiminal pointer for this version?"
+msgstr "KWin %s 已启动。是否为此版本重新安装 RayLiminal 指针?"
+
+msgid "Rebuild"
+msgstr "重新安装"
+
+msgid "Later"
+msgstr "以后"
