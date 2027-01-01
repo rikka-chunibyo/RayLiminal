@@ -1,4 +1,4 @@
-"""The --tracking branch of setup-linux.sh, with every root command faked."""
+"""Linux package setup and user launcher checks without privileged operations."""
 
 import os
 from pathlib import Path
@@ -52,6 +52,29 @@ class TrackingSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(commands, [])
         self.assertIn("70-rayliminal.rules", result.stderr)
+
+
+class PointerAndShortcutTests(unittest.TestCase):
+    def run_option(self, *args, **env):
+        return subprocess.run(["bash", str(BRIDGE / "setup-linux.sh"), *args],
+                              env=dict(os.environ, **env), capture_output=True, text=True, timeout=2)
+
+    def test_kwin_version_must_match_the_plugin_iid_exactly(self):
+        with tempfile.TemporaryDirectory() as name:
+            effect = Path(name) / "rayliminal-pointer.so"
+            effect.write_bytes(b"header\x00org.kde.kwin.EffectPluginFactory6.6.70\x03metadata")
+            self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.7").returncode, 1)
+            self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.70").returncode, 0)
+
+    def test_unmanaged_non_file_shortcut_is_not_opened_or_removed(self):
+        with tempfile.TemporaryDirectory() as name:
+            directory = Path(name) / "applications"
+            directory.mkdir()
+            shortcut = directory / "io.github.rikka_chunibyo.RayLiminal.desktop"
+            os.mkfifo(shortcut)
+            result = self.run_option("--remove-shortcut", XDG_DATA_HOME=name)
+            self.assertEqual(result.returncode, 1)
+            self.assertTrue(shortcut.is_fifo())
 
 
 if __name__ == "__main__":

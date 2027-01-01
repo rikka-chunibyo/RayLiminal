@@ -127,7 +127,7 @@ setup_kwin_pointer() {
         return
     fi
     version="$(cat -- "$bundle/kwin-version.txt" 2>/dev/null || true)"
-    if [[ "$version" == "$current" && -r "$bundle/rayliminal-pointer.so" ]]; then
+    if [[ "$version" == "$current" ]] && pointer_matches "$bundle/rayliminal-pointer.so" "$current"; then
         as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin"
     else
         build_and_install_pointer "$current" "$plugin"
@@ -136,7 +136,16 @@ setup_kwin_pointer() {
 }
 
 pointer_matches() {
-    [[ -r "$1" ]] && LC_ALL=C grep -aqF "org.kde.kwin.EffectPluginFactory$2" "$1"
+    [[ -f "$1" && -r "$1" && -n "$2" ]] || return 1
+    python3 - "$1" "$2" <<'PYTHON'
+import re
+import sys
+from pathlib import Path
+
+filename, version = sys.argv[1:]
+iid = b"org.kde.kwin.EffectPluginFactory" + version.encode("ascii")
+sys.exit(0 if re.search(re.escape(iid) + rb"(?![.0-9A-Za-z_+-])", Path(filename).read_bytes()) else 1)
+PYTHON
 }
 
 build_and_install_pointer() (
@@ -194,7 +203,7 @@ if not data.is_absolute():
 entry = data / "applications/io.github.rikka_chunibyo.RayLiminal.desktop"
 marker = "X-RayLiminal-Managed=true"
 
-if entry.is_symlink() or (entry.exists() and marker not in entry.read_text().splitlines()):
+if entry.is_symlink() or (entry.exists() and (not entry.is_file() or marker not in entry.read_text().splitlines())):
     sys.exit("The shortcut exists and is managed outside RayLiminal.")
 if mode == "--remove-shortcut":
     entry.unlink(missing_ok=True)
@@ -249,6 +258,7 @@ case "${1:-}" in
         fi
         exit ;;
     --check) check_dependencies; exit ;;
+    --check-kwin-pointer) pointer_matches "${2:?Expected the effect file}" "${3:?Expected the KWin version}"; exit ;;
     --tracking) setup_tracking; exit ;;
     --kwin-pointer) setup_kwin_pointer "${2:?Expected the effect bundle directory}"; exit ;;
     --desktop-windows|--gpu-capture)

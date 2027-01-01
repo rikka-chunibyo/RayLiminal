@@ -26,7 +26,7 @@ fi
 if [[ -n "${KWIN_EFFECT_BUILD:-}" ]]; then
     pointer="$KWIN_EFFECT_BUILD/rayliminal-pointer.so"
     version="$(kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }')"
-    if [[ -z "$version" ]] || ! LC_ALL=C grep -aqF "org.kde.kwin.EffectPluginFactory$version" "$pointer"; then
+    if [[ -z "$version" ]] || ! bash "$project_dir/linux_bridge/setup-linux.sh" --check-kwin-pointer "$pointer" "$version"; then
         echo 'The bundled pointer must match the installed KWin version.' >&2
         exit 1
     fi
