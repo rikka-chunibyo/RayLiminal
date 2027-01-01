@@ -180,7 +180,61 @@ load_kwin_pointer() {
     echo 'KDE spatial pointer installed and active.'
 }
 
+desktop_shortcut() {
+    python3 - "$1" "$2" <<'PYTHON'
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+mode, executable = sys.argv[1:]
+data = Path(os.environ.get("XDG_DATA_HOME", ""))
+if not data.is_absolute():
+    data = Path.home() / ".local/share"
+entry = data / "applications/io.github.rikka_chunibyo.RayLiminal.desktop"
+marker = "X-RayLiminal-Managed=true"
+
+if entry.is_symlink() or (entry.exists() and marker not in entry.read_text().splitlines()):
+    sys.exit("The shortcut exists and is managed outside RayLiminal.")
+if mode == "--remove-shortcut":
+    entry.unlink(missing_ok=True)
+    print("RayLiminal shortcut removed.")
+    sys.exit(0)
+
+app = Path(executable)
+icon = app.with_name("rayliminal.png")
+if not app.is_absolute() or not app.is_file() or not os.access(app, os.X_OK) or not icon.is_file():
+    sys.exit("Keep the executable and bundled icon together to create a shortcut.")
+
+def field(value):
+    return value.replace(chr(92), chr(92) * 2).replace(chr(10), chr(92) + "n").replace(chr(13), chr(92) + "r").replace(chr(9), chr(92) + "t")
+
+exec_value = str(app).replace("%", "%%")
+for char in (chr(92), '"', chr(96), chr(36)):
+    exec_value = exec_value.replace(char, chr(92) + char)
+
+entry.parent.mkdir(parents=True, exist_ok=True)
+with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=entry.parent, delete=False) as file:
+    pending = Path(file.name)
+    file.write(
+        "[Desktop Entry]\nType=Application\nName=RayLiminal\n"
+        "Comment=Spatial workspace for glasses and VR\n"
+        f'Exec="{field(exec_value)}"\nIcon={field(str(icon))}\n'
+        "Terminal=false\nCategories=Utility;\n"
+        f"{marker}\n"
+    )
+try:
+    pending.replace(entry)
+finally:
+    pending.unlink(missing_ok=True)
+print("RayLiminal shortcut created.")
+PYTHON
+}
+
 case "${1:-}" in
+    --create-shortcut|--remove-shortcut)
+        desktop_shortcut "$1" "${4:-}"
+        exit ;;
     --full-kde)
         bash "$0" "${3:---desktop-windows}"
         if ! cmp -s "$script_dir/70-rayliminal.rules" /etc/udev/rules.d/70-rayliminal.rules; then

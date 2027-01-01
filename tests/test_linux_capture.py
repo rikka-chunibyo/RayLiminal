@@ -299,6 +299,40 @@ class CaptureTests(unittest.TestCase):
                              desktop_window.FRAME_HEADER.pack(1, *self.size, *self.size) + self.pixels)
             self.assertFalse((folder / "gpu-ready").exists())
 
+    def test_restart_reconnects_to_the_same_portal_node_and_keeps_the_monitor(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            pulls = 0
+
+            def pulled(portal):
+                nonlocal pulls
+                pulls += 1
+                if pulls == 1:
+                    (folder / "restart-capture").touch()
+                if pulls == 3:
+                    portal.cancelled = True
+                return True
+
+            output = "Virtual-virtual-xdp-kde-RayLiminalScreen1"
+            original_connect = desktop_window.Stream.connect
+            with (patch("kwin_workspace.Workspace") as workspace,
+                  patch("desktop_window.VirtualMonitor") as monitor,
+                  patch.object(desktop_window.Stream, "connect", autospec=True,
+                               side_effect=original_connect) as connect):
+                workspace.return_value.new_output.return_value = output
+                monitor.return_value.pixels = self.size
+                monitor.return_value.requested = self.size
+                monitor.return_value.turning = False
+                self.capture(folder, pulled, screen=True)
+
+            self.assertEqual([call.args[0].node for call in connect.call_args_list], [5, 5])
+            workspace.return_value.new_output.assert_called_once()
+            monitor.assert_called_once()
+            self.assertEqual((folder / "monitor-name").read_text(), output)
+            self.assertEqual((folder / "panel-0.rgba").read_bytes(),
+                             desktop_window.FRAME_HEADER.pack(3, *self.size, *self.size) + self.pixels)
+            self.assertEqual(json.loads((folder / "app-status.json").read_text()), "Capture restarted.")
+
     def test_a_picture_in_the_old_shape_is_not_shown_after_a_turn(self):
         turned = []
 

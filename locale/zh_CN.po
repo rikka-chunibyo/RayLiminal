@@ -959,3 +959,31 @@ msgstr "请先打开设置并安装所需依赖。"
 
 msgid "Clicks cannot reach this screen yet. Open Setup in the main window and choose Install required components."
 msgstr "点击暂时无法传入此屏幕。请在主窗口打开设置并选择安装所需依赖。"
+
+
+msgid "Restart capture"
+msgstr "重新捕获"
+
+msgid "Restarting capture…"
+msgstr "正在重新捕获…"
+
+msgid "Capture restarted."
+msgstr "已重新捕获。"
+
+msgid "Could not restart capture."
+msgstr "无法重新捕获。"
+
+msgid "Could not restart capture. Use Restart capture to try again."
+msgstr "无法重新捕获。请选择重新捕获再试一次。"
+
+msgid "Create Shortcut"
+msgstr "创建启动项"
+
+msgid "Remove Shortcut"
+msgstr "移除启动项"
+
+msgid "RayLiminal shortcut created."
+msgstr "已创建 RayLiminal 启动项。"
+
+msgid "RayLiminal shortcut removed."
+msgstr "已移除 RayLiminal 启动项。"

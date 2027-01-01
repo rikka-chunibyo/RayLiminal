@@ -399,6 +399,11 @@ func activate(index := -1) -> void:
 			"window_tools": _open_window_tools(panel)
 			"keyboard": keyboard_visible = not keyboard_visible
 			"resolution": _open_resolution(panel)
+			"restart_capture":
+				if adapter.restart_capture(panel):
+					show_notice("Restarting capture…")
+				else:
+					show_notice("Could not restart capture.")
 			"open_app": _open_launcher(panel)
 			"capture_existing": _open_launcher()
 			"switch_app": adapter.switch_app(panel)
@@ -558,6 +563,8 @@ func _open_window_tools(id: int) -> void:
 			entries.append({"id": "resolution", "label": tr("Screen resolution")})
 		if adapter.can_turn_window(id):
 			entries.append({"id": "turn", "label": _turn_label(selected)})
+		if adapter.can_restart_capture(id):
+			entries.append({"id": "restart_capture", "label": tr("Restart capture")})
 		entries.append({"id": "follow", "label": _follow_label(selected)})
 		entries.append({"id": "maximize", "label": tr("Maximize or restore")})
 		entries.append({"id": "delete", "label": tr(adapter.close_label(id))})

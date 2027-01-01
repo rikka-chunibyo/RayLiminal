@@ -30,11 +30,11 @@ External output starts a foreground service to retain the session. When Android 
 
 ## Linux screens
 
-Open **Setup → Install required components** and approve any system prompts. Then open **Displays**, select the glasses or external display, and click **Present 3D scene**.
+Open **Setup → Install required components** and approve any system prompts. On KDE, **Setup → Create Shortcut** adds RayLiminal to the app launcher with its bundled icon. **Remove Shortcut** removes that entry. Then open **Displays**, select the glasses or external display, and click **Present 3D scene**.
 
 In the glasses toolbar, choose **Add screen**. It appears as an empty window that works like a monitor. Add as many as you need. **Remove screen** or the x in the title bar takes one away.
 
-**On Plasma Wayland** a screen is a virtual monitor of your desktop session. Move the mouse onto it and open apps with KDE's own launcher, or move windows there as you would between real monitors. The launcher and new windows open on the screen you are using. The toolbar acts on the screen you last interacted with. On Plasma, **Meta** opens the KDE launcher on that screen while the glasses toolbar has focus. **Meta+Shift+G** returns the keyboard, mouse, and launcher to the desktop. If you remove a screen, its windows go back to your desktop and the apps keep running. Moving the mouse between screens and the toolbar needs the **RayLiminal Spatial Pointer** KWin effect. KDE asks once for pointer and keyboard permission. The glasses toolbar tells you before the question opens on your desktop. Allow it and leave the checkbox selected. RayLiminal then reuses that permission after restarts. RayLiminal uses a stable helper identity for each virtual screen across launches. For prompt-free screen creation, open **Setup → Screen permissions** in the main app and grant access once. This uses KDE’s documented per-app pre-authorization. Revoke it from the same menu. On Plasma 6.6 it also asks once for the second screen, once for the third and so on, because KDE can only tell the screens apart if each has its own app name. For that, RayLiminal puts small hidden files such as `RayLiminal2.desktop` in `~/.local/share/applications`.
+**On Plasma Wayland** a screen is a virtual monitor of your desktop session. Move the mouse onto it and open apps with KDE's own launcher, or move windows there as you would between real monitors. The launcher and new windows open on the screen you are using. The toolbar acts on the screen you last interacted with. On Plasma, **Meta** opens the KDE launcher on that screen while the glasses toolbar has focus. **Meta+Shift+G** returns the keyboard, mouse, and launcher to the desktop. If you remove a screen, its windows go back to your desktop and the apps keep running. Moving the mouse between screens and the toolbar needs the **RayLiminal Spatial Pointer** KWin effect. If one screen is slow or stops updating, open its title-bar menu and choose **Restart capture** to reconnect the picture while keeping the monitor and its apps open. KDE asks once for pointer and keyboard permission. The glasses toolbar tells you before the question opens on your desktop. Allow it and leave the checkbox selected. RayLiminal then reuses that permission after restarts. RayLiminal uses a stable helper identity for each virtual screen across launches. For prompt-free screen creation, open **Setup → Screen permissions** in the main app and grant access once. This uses KDE’s documented per-app pre-authorization. Revoke it from the same menu. On Plasma 6.6 it also asks once for the second screen, once for the third and so on, because KDE can only tell the screens apart if each has its own app name. For that, RayLiminal puts small hidden files such as `RayLiminal2.desktop` in `~/.local/share/applications`.
 
 **On other desktops** a screen is a private X11 display with its own small window manager. RayLiminal's launcher opens the apps on it, because the desktop's launcher cannot reach it. The launcher opens with each new screen. Later, use **Window tools → Open app** to put another app on the same screen and **Window tools → Switch app** to go through its apps. Windows already open on your desktop cannot move there, and the apps on a screen close when you remove it.
 
@@ -45,7 +45,7 @@ To change one screen, click it and open **Window tools → Screen resolution** i
 
 ### Plasma spatial pointer
 
-On Plasma Wayland, **Setup → Install required components** installs a matching bundled pointer effect or builds it against the locally installed KWin development packages. Run Setup again after a KWin update if the effect stops loading. To build it manually:
+On Plasma Wayland, **Setup → Install required components** installs a matching bundled pointer effect or builds it against the locally installed KWin development packages. KWin requires a pointer plugin for its exact version. Run Setup again after a KWin update if the effect stops loading. To build it manually:
 
 ```sh
 cmake -S linux_bridge/kwin_effect -B build/kwin-pointer
@@ -136,7 +136,8 @@ Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, c
 
 ```sh
 mkdir -p dist
-./linux_bridge/build.sh
+# Use the godot-4.5-stable tag of godot-cpp and install CMake, EGL and GLES development packages.
+GODOT_CPP_DIR=/path/to/godot-cpp ./linux_bridge/build.sh
 ./windows_bridge/build.sh
 ./android_bridge/build-apk.sh
 ```

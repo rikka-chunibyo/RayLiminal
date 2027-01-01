@@ -1,6 +1,6 @@
-# Experimental GPU capture
+# GPU capture
 
-The Linux extension connects the experimental DMA-BUF path to the spatial workspace. Launch it explicitly on KDE Wayland. The default export uses the existing capture path.
+Linux releases try DMA-BUF capture automatically on KDE Wayland with the bundled extension. Run the main executable directly. Use `./RayLiminal.x86_64 -- --cpu-capture` to opt out for one launch.
 
 ## KDE Plasma on Wayland
 
@@ -10,7 +10,7 @@ The EGL importer blits into a Godot-owned texture on the render thread. The samp
 
 Run `./linux_bridge/setup-linux.sh --gpu-capture` to verify and install the GPU capture dependencies. On Ubuntu and Debian, `gir1.2-gst-plugins-base-1.0` provides GstVideo and GstAllocators. Open a new screen after installing them so its capture worker can try DMA-BUF again.
 
-For the in-app test, build the extension with the Godot 4.5 C++ bindings and launch a Linux build with it:
+For a local build, use the Godot 4.5 C++ bindings. You can use an out-of-tree extension for development:
 
 ```sh
 cmake -S linux_bridge/godot_gpu -B /tmp/rayliminal-gpu-build \
@@ -18,10 +18,10 @@ cmake -S linux_bridge/godot_gpu -B /tmp/rayliminal-gpu-build \
   -DGODOTCPP_TARGET=template_release -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/rayliminal-gpu-build -j4
 RAYLIMINAL_GPU_EXTENSION=/tmp/rayliminal-gpu-build/rayliminal_gpu.gdextension \
-  ./RayLiminal.x86_64 --display-driver wayland --rendering-driver opengl3_es -- --gpu-capture
+  ./RayLiminal.x86_64
 ```
 
-Use **Add screen** for a KDE virtual monitor, or share a desktop window or monitor through the workspace menu. If negotiation or import fails, the helper reopens the same approved portal stream with the existing CPU pipeline. Rotation and resolution changes switch that screen to the existing pipeline for the rest of its session. Input sent through the portal works while DMA-BUF capture is active. The experimental GPU path uses the compositor’s native frame size.
+Use **Add screen** for a KDE virtual monitor, or share a desktop window or monitor through the workspace menu. If negotiation or import fails, the helper reopens the same approved portal stream with the existing CPU pipeline. Rotation and resolution changes switch that screen to the existing pipeline for the rest of its session. Input sent through the portal works while DMA-BUF capture is active. The GPU path uses the compositor’s native frame size.
 
 The standalone probe requests one frame and prints the renderer and size.
 

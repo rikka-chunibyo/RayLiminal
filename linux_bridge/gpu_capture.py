@@ -57,61 +57,72 @@ def load_bindings():
     return GstVideo, GstAllocators
 
 
-def stream(portal, gst, receiver_path, node=None, stop_when=lambda: False, on_frame=lambda: None, fps=60, service_input=None):
+def stream(portal, gst, receiver_path, node=None, stop_when=lambda: False, on_frame=lambda: None, fps=60, service_input=None, restart_when=lambda: False):
     """Use the existing portal session. A failed import ends the experimental stream."""
-    from panel_host import FramePacer
-
     GstVideo, GstAllocators = load_bindings()
     with socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET) as connection:
         connection.settimeout(2)
         connection.connect(str(receiver_path))
         if node is None:
             node = portal.open()
-        remote_fd = portal.remote()
-        pipeline = None
-        try:
-            pipeline = gst.parse_launch(
-                f"pipewiresrc fd={remote_fd} path={node} ! {DMA_CAPS} ! "
-                "appsink name=frames max-buffers=1 drop=true sync=false enable-last-sample=false"
-            )
-            bus = pipeline.get_bus()
-            sink = pipeline.get_by_name("frames")
-            context = portal.glib.MainContext.default()
-            start_failed = pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE
-            deadline = time.monotonic() + 15
-            pacer = FramePacer(fps)
-            pull_timeout = (10 if service_input is not None else 50) * gst.MSECOND
-            while start_failed or (not portal.cancelled and not portal.closed and not stop_when()):
-                while context.pending():
-                    context.iteration(False)
-                event = bus.pop_filtered(gst.MessageType.ERROR | gst.MessageType.EOS)
-                if event:
-                    if event.type == gst.MessageType.ERROR:
-                        error, _ = event.parse_error()
-                        raise RuntimeError(f"PipeWire DMA-BUF negotiation failed: {error.message}")
-                    raise RuntimeError("The PipeWire DMA-BUF stream ended.")
-                if start_failed:
-                    raise RuntimeError("PipeWire DMA-BUF startup failed without a GStreamer bus error.")
-                if service_input is not None:
-                    service_input()
-                wait = pacer.wait(time.monotonic())
-                if wait > 0:
-                    time.sleep(min(wait, 0.01))
-                    continue
-                sample = sink.emit("try-pull-sample", pull_timeout)
-                if sample is not None:
-                    packet, fd = frame_packet(sample, GstVideo, GstAllocators)
-                    keep_running = send_frame(connection, packet, fd)
-                    sample = None
-                    if deadline is not None:
-                        on_frame()
-                        deadline = None
-                    pacer.accept(time.monotonic())
-                    if not keep_running:
-                        return
-                elif deadline is not None and time.monotonic() >= deadline:
-                    raise RuntimeError("The compositor did not send DMA-BUF frames.")
-        finally:
-            if pipeline is not None:
-                pipeline.set_state(gst.State.NULL)
-            os.close(remote_fd)
+        while receive_frames(portal, gst, node, connection, GstVideo, GstAllocators, stop_when,
+                             on_frame, fps, service_input, restart_when):
+            # The portal owns the output and the socket owns the renderer. Recreate only the
+            # pipeline and its PipeWire connection, so both survive a capture restart.
+            pass
+
+
+def receive_frames(portal, gst, node, connection, video, allocators, stop_when,
+                   on_frame, fps, service_input, restart_when):
+    from panel_host import FramePacer
+
+    remote_fd = portal.remote()
+    pipeline = None
+    try:
+        pipeline = gst.parse_launch(
+            f"pipewiresrc fd={remote_fd} path={node} ! {DMA_CAPS} ! "
+            "appsink name=frames max-buffers=1 drop=true sync=false enable-last-sample=false"
+        )
+        bus = pipeline.get_bus()
+        sink = pipeline.get_by_name("frames")
+        context = portal.glib.MainContext.default()
+        start_failed = pipeline.set_state(gst.State.PLAYING) == gst.StateChangeReturn.FAILURE
+        deadline = time.monotonic() + 15
+        pacer = FramePacer(fps)
+        pull_timeout = (10 if service_input is not None else 50) * gst.MSECOND
+        while start_failed or (not portal.cancelled and not portal.closed and not stop_when()):
+            while context.pending():
+                context.iteration(False)
+            event = bus.pop_filtered(gst.MessageType.ERROR | gst.MessageType.EOS)
+            if event:
+                if event.type == gst.MessageType.ERROR:
+                    error, _ = event.parse_error()
+                    raise RuntimeError(f"PipeWire DMA-BUF negotiation failed: {error.message}")
+                raise RuntimeError("The PipeWire DMA-BUF stream ended.")
+            if start_failed:
+                raise RuntimeError("PipeWire DMA-BUF startup failed without a GStreamer bus error.")
+            if restart_when():
+                return True
+            if service_input is not None:
+                service_input()
+            wait = pacer.wait(time.monotonic())
+            if wait > 0:
+                time.sleep(min(wait, 0.01))
+                continue
+            sample = sink.emit("try-pull-sample", pull_timeout)
+            if sample is not None:
+                packet, fd = frame_packet(sample, video, allocators)
+                keep_running = send_frame(connection, packet, fd)
+                sample = None
+                if deadline is not None:
+                    on_frame()
+                    deadline = None
+                pacer.accept(time.monotonic())
+                if not keep_running:
+                    return
+            elif deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError("The compositor did not send DMA-BUF frames.")
+    finally:
+        if pipeline is not None:
+            pipeline.set_state(gst.State.NULL)
+        os.close(remote_fd)

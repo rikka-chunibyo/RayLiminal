@@ -9,9 +9,28 @@ trap 'rm -rf -- "$staging"' EXIT
 
 "${GODOT_BIN:-godot}" --headless --path "$project_dir" --export-release "Linux x86_64" "$staging/RayLiminal.x86_64"
 cp -- "$project_dir/assets/OFL-RayLiminalSansSC.txt" "$staging/"
+cp -- "$project_dir/assets/rayliminal.png" "$staging/"
+gpu_build="${GPU_EXTENSION_BUILD:-}"
+if [[ -z "$gpu_build" ]]; then
+    : "${GODOT_CPP_DIR:?Set GODOT_CPP_DIR to godot-cpp 4.5, or GPU_EXTENSION_BUILD to a matching built extension}"
+    gpu_build="$staging/gpu-build"
+    cmake -S "$project_dir/linux_bridge/godot_gpu" -B "$gpu_build" \
+        -DGODOT_CPP_DIR="$(realpath -- "$GODOT_CPP_DIR")" -DGODOTCPP_TARGET=template_release -DCMAKE_BUILD_TYPE=Release
+    cmake --build "$gpu_build" --parallel 2
+fi
+cp -- "$gpu_build/rayliminal_gpu.so" "$gpu_build/rayliminal_gpu.gdextension" "$staging/"
+# Build intermediates never belong in the archive.
+if [[ "$gpu_build" == "$staging/gpu-build" ]]; then
+    rm -rf -- "$gpu_build"
+fi
 if [[ -n "${KWIN_EFFECT_BUILD:-}" ]]; then
-    cp -- "$KWIN_EFFECT_BUILD/rayliminal-pointer.so" "$staging/"
-    kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }' >"$staging/kwin-version.txt"
-    test -s "$staging/kwin-version.txt"
+    pointer="$KWIN_EFFECT_BUILD/rayliminal-pointer.so"
+    version="$(kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }')"
+    if [[ -z "$version" ]] || ! LC_ALL=C grep -aqF "org.kde.kwin.EffectPluginFactory$version" "$pointer"; then
+        echo 'The bundled pointer must match the installed KWin version.' >&2
+        exit 1
+    fi
+    cp -- "$pointer" "$staging/"
+    printf '%s\n' "$version" >"$staging/kwin-version.txt"
 fi
 tar -czf "$out" -C "$staging" .

@@ -756,6 +756,10 @@ def main(instance, parent):
                         if isinstance(slot, DesktopCapture) and slot.managed:
                             data = {"id": request["window_id"], "token": request["token"]}
                             atomic_write(slot.directory / "window-choice.json", json.dumps(data).encode())
+                    elif action == "restart_capture":
+                        slot = slots.get(index)
+                        if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:
+                            atomic_write(slot.directory / "restart-capture", b"")
                     elif action == "resolution":
                         slot = slots.get(index)
                         size = tuple(request["size"])

@@ -460,7 +460,11 @@ class Stream:
         self.width, self.height = width, height
         self.pipeline = self.fd = None
         self.tries = 0
-        self.connect()
+        try:
+            self.connect()
+        except Exception:
+            self.close()
+            raise
 
     def connect(self):
         self.close()
@@ -499,8 +503,9 @@ class Stream:
     def close(self):
         if self.pipeline:
             self.pipeline.set_state(self.gst.State.NULL)
+        if self.fd is not None:
             os.close(self.fd)
-        self.pipeline = None
+        self.pipeline = self.fd = None
 
 
 def frame_pipeline(gst, source, width, height):
@@ -559,6 +564,22 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
     node = portal.open()
     stream = None
 
+    restart_request = directory / "restart-capture"
+    restarting = False
+
+    def restart_requested():
+        nonlocal restarting
+        if not workspace or not restart_request.exists():
+            return False
+        restart_request.unlink(missing_ok=True)
+        restarting = True
+        write_status(directory, "Restarting capture…")
+        return True
+
+    def report_restart_failure(error):
+        print(f"Capture restart failed: {error}", file=sys.stderr)
+        write_status(directory, "Could not restart capture. Use Restart capture to try again.")
+
     def forward_pending_input():
         for path in sorted(directory.glob("*.input")):
             try:
@@ -582,8 +603,12 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             if workspace:
                 (directory / "managed-ready").touch()
             def gpu_started():
+                nonlocal restarting
                 ready.touch()
                 print("GPU capture active (PipeWire DMA-BUF).", file=sys.stderr)
+                if restarting:
+                    write_status(directory, "Capture restarted.")
+                    restarting = False
 
             def mode_changed():
                 for filename in ("turn.json", "resolution.json"):
@@ -594,14 +619,20 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
 
             try:
                 gpu_stream(portal, gst, gpu_socket, node=node, fps=fps, on_frame=gpu_started,
-                           stop_when=mode_changed, service_input=forward_pending_input if workspace else None)
+                           stop_when=mode_changed, service_input=forward_pending_input if workspace else None,
+                           restart_when=restart_requested)
             except (RuntimeError, ValueError, TypeError, ImportError, OSError, struct.error, portal.glib.Error) as error:
                 print(f"GPU capture unavailable. Falling back to CPU capture: {error}", file=sys.stderr)
             finally:
                 ready.unlink(missing_ok=True)
             if portal.closed or portal.cancelled:
                 return
-        stream = Stream(portal, gst, node, width, height, monitor)
+        try:
+            stream = Stream(portal, gst, node, width, height, monitor)
+        except (RuntimeError, OSError, portal.glib.Error) as error:
+            if not restarting:
+                raise
+            report_restart_failure(error)
         events = gst.MessageType.ERROR | gst.MessageType.EOS
         context = portal.glib.MainContext.default()
         sequence = 0
@@ -621,11 +652,35 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         while not portal.cancelled and not portal.closed:
             while context.pending():
                 context.iteration(False)
+            if portal.closed or portal.cancelled:
+                break
+            if restart_requested():
+                if stream:
+                    stream.close()
+                stream = None
+                pixels = picture = None
+                first_frame_deadline = time.monotonic() + 15
+                try:
+                    stream = Stream(portal, gst, node, width, height, monitor)
+                except (RuntimeError, OSError, portal.glib.Error) as error:
+                    report_restart_failure(error)
+            if stream is None:
+                forward_pending_input()
+                time.sleep(0.05)
+                continue
             event = stream.bus.pop_filtered(events)
-            if event and event.type == gst.MessageType.ERROR:
-                error, _ = event.parse_error()
-                raise RuntimeError("Window capture failed: " + error.message)
-            if event or portal.closed or portal.cancelled:
+            if event:
+                error = "The PipeWire stream ended."
+                if event.type == gst.MessageType.ERROR:
+                    detail, _ = event.parse_error()
+                    error = detail.message
+                if restarting:
+                    stream.close()
+                    stream = None
+                    report_restart_failure(error)
+                    continue
+                if event.type == gst.MessageType.ERROR:
+                    raise RuntimeError("Window capture failed: " + error)
                 break
             if resolution_request.exists():
                 new_size = tuple(take_request(resolution_request)["size"])
@@ -651,7 +706,13 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 time.sleep(min(wait, 0.01))
                 continue
             if picture is None and time.monotonic() >= first_frame_deadline:
-                raise RuntimeError("The desktop portal approved sharing, but no usable frames arrived.")
+                error = "The desktop portal approved sharing, but no usable frames arrived."
+                if not restarting:
+                    raise RuntimeError(error)
+                stream.close()
+                stream = None
+                report_restart_failure(error)
+                continue
             sample = stream.sink.emit("try-pull-sample", 50 * gst.MSECOND)
             if sample:
                 pacer.accept(time.monotonic())
@@ -677,6 +738,9 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 frame.write(FRAME_HEADER.pack(sequence, *picture, *shape))
                 frame.write(pixels)
             pending.replace(frame_path)
+            if restarting:
+                write_status(directory, "Capture restarted.")
+                restarting = False
     finally:
         if monitor:
             workspace.clear(output, parent)

@@ -401,6 +401,14 @@ func pending_window_choice() -> Dictionary:
 
 
 ## Turning a window changes the size of its display, so the app lays itself out again.
+func can_restart_capture(_id: int) -> bool:
+	return false
+
+
+func restart_capture(_id: int) -> bool:
+	return false
+
+
 func can_turn_window(_id: int) -> bool:
 	return false
 

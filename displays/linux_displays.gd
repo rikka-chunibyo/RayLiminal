@@ -36,6 +36,7 @@ var setup_notice := VBoxContainer.new()
 var setup_status := Label.new()
 var setup_hint := Label.new()
 var install_setup: Button
+var shortcut_buttons: Array[Button] = []
 var setup_dialog: AcceptDialog
 var allow_tracking: Button
 var tracking_notice := ""
@@ -92,6 +93,10 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	install_setup = add_button(setup_actions, "Install required components", _run_setup.bind(""))
 	if managed_desktop:
 		add_button(setup_actions, "Screen permissions", manage_screen_consent)
+		var shortcuts_row := HBoxContainer.new()
+		setup_notice.add_child(shortcuts_row)
+		shortcut_buttons.append(add_button(shortcuts_row, "Create Shortcut", _run_setup.bind("--create-shortcut")))
+		shortcut_buttons.append(add_button(shortcuts_row, "Remove Shortcut", _run_setup.bind("--remove-shortcut")))
 	add_button(setup_actions, "Check again", _check_dependencies)
 	# The main window shows this button beside its tracking status.
 	allow_tracking = Button.new()
@@ -197,11 +202,11 @@ func _run_setup(option: String) -> void:
 		DirAccess.remove_absolute(result_path)
 	if option.is_empty():
 		option = "--full-kde" if managed_desktop else "--full-linux"
-	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" "$6" >"$3" 2>&1; printf "%s" "$?" >"$4"'
+	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" "$6" "$7" >"$3" 2>&1; printf "%s" "$?" >"$4"'
 	setup_pid = OS.create_process("bash", PackedStringArray(["-c", wrapper, "rayliminal-setup",
 		setup_directory.path_join(SETUP_HELPER.get_file()), option,
 		log_path, result_path, OS.get_executable_path().get_base_dir(),
-		"--gpu-capture" if managed_desktop and "--gpu-capture" in OS.get_cmdline_user_args() else ""]))
+		"--gpu-capture" if managed_desktop and _gpu_capture_available() else "", OS.get_executable_path()]))
 	_update_setup_buttons()
 	setup_hint.show()
 	if setup_pid <= 0:
@@ -210,7 +215,7 @@ func _run_setup(option: String) -> void:
 		_report_setup("Approve the system prompt to install the KDE spatial pointer.")
 	elif setup_option == TRACKING_SETUP:
 		_report_setup("Approve the system prompt to allow glasses tracking.")
-	else:
+	elif not setup_option.ends_with("-shortcut"):
 		_report_setup("Installing Linux support…")
 
 
@@ -240,7 +245,7 @@ func _write_setup_files() -> bool:
 
 
 func _update_setup_buttons() -> void:
-	for button: Button in [install_setup, allow_tracking]:
+	for button: Button in [install_setup, allow_tracking] + shortcut_buttons:
 		button.disabled = setup_pid > 0
 
 
@@ -275,6 +280,9 @@ func _poll_setup() -> void:
 		return
 	if setup_option == POINTER_SETUP:
 		_report_setup(_setup_result("KDE pointer setup did not finish."))
+		return
+	if setup_option.ends_with("-shortcut"):
+		_report_setup(tr(_setup_result("Could not update the application shortcut.")))
 		return
 	_check_dependencies()
 	setup_hint.show()
@@ -605,15 +613,28 @@ func launch_app_panel(id: int, app: String) -> void:
 			_close_gpu_receiver(id)
 
 
+func _gpu_extension_path() -> String:
+	var override := OS.get_environment("RAYLIMINAL_GPU_EXTENSION")
+	if not override.is_empty():
+		return override
+	return OS.get_executable_path().get_base_dir().path_join("rayliminal_gpu.gdextension")
+
+
+func _gpu_capture_available() -> bool:
+	return "--cpu-capture" not in OS.get_cmdline_user_args() and (
+		ClassDB.class_exists("RayLiminalGpuReceiver") or FileAccess.file_exists(_gpu_extension_path())
+	)
+
+
 func _open_gpu_receiver(id: int) -> String:
-	if "--gpu-capture" not in OS.get_cmdline_user_args():
+	if not _gpu_capture_available():
 		return ""
 	var driver := RenderingServer.get_current_rendering_driver_name()
 	var runtime := OS.get_environment("XDG_RUNTIME_DIR")
 	if DisplayServer.get_name().to_lower() != "wayland" or driver not in ["opengl3", "opengl3_es"] or not runtime.is_absolute_path():
 		return ""
 	if not ClassDB.class_exists("RayLiminalGpuReceiver"):
-		var extension := OS.get_environment("RAYLIMINAL_GPU_EXTENSION")
+		var extension := _gpu_extension_path()
 		if not extension.is_absolute_path() or GDExtensionManager.load_extension(extension) != GDExtensionManager.LOAD_STATUS_OK:
 			push_warning("GPU capture extension unavailable. Using CPU capture.")
 			return ""
@@ -902,6 +923,14 @@ func resize_window(id: int, size: Vector2i) -> bool:
 	# Xvfb's framebuffer is fixed while its apps are running. Scale its picture.
 	frame_ids.erase(id)
 	return true
+
+
+func can_restart_capture(id: int) -> bool:
+	return id in desktop_monitors
+
+
+func restart_capture(id: int) -> bool:
+	return can_restart_capture(id) and _command("restart_capture", id)
 
 
 func can_turn_window(id: int) -> bool:
