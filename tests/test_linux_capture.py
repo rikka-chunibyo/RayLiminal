@@ -283,6 +283,22 @@ class CaptureTests(unittest.TestCase):
         self.assertEqual(len(panel_caps), 1)
         self.assertTrue(panel_caps[0].endswith("width=2,height=1"))
 
+    def test_gpu_rejection_falls_back_on_the_same_portal_node(self):
+        def pulled(portal):
+            portal.cancelled = True
+            return True
+
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            socket_path = folder / "renderer.sock"
+            with patch("gpu_capture.stream", side_effect=RuntimeError("no compatible DMA-BUF")) as stream:
+                self.capture(folder, pulled, gpu_socket=socket_path)
+            self.assertEqual(stream.call_args.args[2], socket_path)
+            self.assertEqual(stream.call_args.kwargs["node"], 5)
+            self.assertEqual((folder / "panel-0.rgba").read_bytes(),
+                             desktop_window.FRAME_HEADER.pack(1, *self.size, *self.size) + self.pixels)
+            self.assertFalse((folder / "gpu-ready").exists())
+
     def test_a_picture_in_the_old_shape_is_not_shown_after_a_turn(self):
         turned = []
 

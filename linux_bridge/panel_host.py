@@ -577,7 +577,7 @@ def free_number(slots):
 
 
 class DesktopCapture:
-    def __init__(self, directory, size=DEFAULT_SIZE, fps=60, monitor=False, managed=False, frame_path=None, number=1, parent_window="", preauthorize=False):
+    def __init__(self, directory, size=DEFAULT_SIZE, fps=60, monitor=False, managed=False, frame_path=None, number=1, parent_window="", preauthorize=False, gpu_socket=""):
         self.directory = directory
         self.frame_path = frame_path or directory / "frame.rgba"
         self.managed = managed
@@ -592,6 +592,8 @@ class DesktopCapture:
                    "--fps", str(fps), "--frame", str(self.frame_path)]
         if monitor:
             command.append("--monitor")
+        if gpu_socket:
+            command.extend(("--gpu-socket", gpu_socket))
         if self.managed:
             # Next to the instance directories, so the permission outlives this run.
             permission = directory.parent.parent / "kde-permission.json"
@@ -716,7 +718,8 @@ def main(instance, parent):
                         if request["app_id"] in (DESKTOP_WINDOW_ID, DESKTOP_MONITOR_ID):
                             monitor = request["app_id"] == DESKTOP_MONITOR_ID
                             slots[index] = DesktopCapture(directory, size=size, fps=fps, monitor=monitor,
-                                                         frame_path=frame_path, parent_window=parent_window)
+                                                         frame_path=frame_path, parent_window=parent_window,
+                                                         gpu_socket=request.get("gpu_socket", ""))
                             last_status = display_status("Choose a source in the system sharing dialog.")
                             continue
                         if request["app_id"] != SCREEN_ID:
@@ -733,7 +736,8 @@ def main(instance, parent):
                                 number = number if shared_names else 1
                             slots[index] = DesktopCapture(directory, size, fps, managed=True, frame_path=frame_path,
                                                          number=number, parent_window=parent_window,
-                                                         preauthorize=request.get("preauthorize") is True)
+                                                         preauthorize=request.get("preauthorize") is True,
+                                                         gpu_socket=request.get("gpu_socket", ""))
                             last_status = display_status("Adding a screen.")
                             continue
                         if not shutil.which("Xvfb"):
@@ -798,7 +802,7 @@ def main(instance, parent):
                         if panel.process.poll() is not None:
                             details = recent_log(panel.directory / "capture.log")
                             failure = display_status(details or "Desktop window sharing ended.")
-                        elif not panel.ready and panel.frame_path.exists():
+                        elif not panel.ready and (panel.frame_path.exists() or (panel.directory / "gpu-ready").exists()):
                             panel.ready = not panel.managed or (panel.directory / "managed-ready").exists()
                             if panel.managed and panel.ready:
                                 last_status = display_status("Screen ready. Move the mouse onto it and open apps with the KDE launcher.")

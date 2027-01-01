@@ -546,7 +546,7 @@ def write_status(directory, message):
     write_json(directory / "app-status.json", message)
 
 
-def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_path=None, parent=0):
+def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_path=None, parent=0, gpu_socket=None):
     from panel_host import FramePacer
 
     workspace = monitor = None
@@ -558,6 +558,16 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
         previous_outputs = workspace.outputs()
     node = portal.open()
     stream = None
+
+    def forward_pending_input():
+        for path in sorted(directory.glob("*.input")):
+            try:
+                portal.forward_input(node, (width, height), json.loads(path.read_text()))
+            except portal.glib.Error as error:
+                print(f"Desktop input failed: {error}", file=sys.stderr)
+            finally:
+                path.unlink(missing_ok=True)
+
     try:
         if workspace:
             owner = portal.permission.owner if getattr(portal, "permission", None) else ""
@@ -565,6 +575,32 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
             (directory / "monitor-name").write_text(output)
             monitor = VirtualMonitor(portal, workspace, output, (width, height))
             monitor.prepare()
+        if gpu_socket:
+            from gpu_capture import stream as gpu_stream
+
+            ready = directory / "gpu-ready"
+            if workspace:
+                (directory / "managed-ready").touch()
+            def gpu_started():
+                ready.touch()
+                print("GPU capture active (PipeWire DMA-BUF).", file=sys.stderr)
+
+            def mode_changed():
+                for filename in ("turn.json", "resolution.json"):
+                    if (directory / filename).exists():
+                        print(f"Switching to CPU capture to apply {filename}.", file=sys.stderr)
+                        return True
+                return False
+
+            try:
+                gpu_stream(portal, gst, gpu_socket, node=node, fps=fps, on_frame=gpu_started,
+                           stop_when=mode_changed, service_input=forward_pending_input if workspace else None)
+            except (RuntimeError, ValueError, TypeError, ImportError, OSError, struct.error, portal.glib.Error) as error:
+                print(f"GPU capture unavailable. Falling back to CPU capture: {error}", file=sys.stderr)
+            finally:
+                ready.unlink(missing_ok=True)
+            if portal.closed or portal.cancelled:
+                return
         stream = Stream(portal, gst, node, width, height, monitor)
         events = gst.MessageType.ERROR | gst.MessageType.EOS
         context = portal.glib.MainContext.default()
@@ -608,13 +644,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                 monitor.check_turn()
                 stream.check()
             if workspace:
-                for path in sorted(directory.glob("*.input")):
-                    try:
-                        portal.forward_input(node, (width, height), json.loads(path.read_text()))
-                    except portal.glib.Error as error:
-                        print(f"Desktop input failed: {error}", file=sys.stderr)
-                    finally:
-                        path.unlink(missing_ok=True)
+                forward_pending_input()
             # The sink always holds the newest frame, so pacing here never loses the last one.
             wait = pacer.wait(time.monotonic())
             if wait > 0:
@@ -780,18 +810,23 @@ def run_shortcuts(portal, directory, parent):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--check", action="store_true")
+    check_mode = parser.add_mutually_exclusive_group()
+    check_mode.add_argument("--check", action="store_true")
+    check_mode.add_argument("--check-gpu", action="store_true")
     parser.add_argument("--check-json", action="store_true")
     parser.add_argument("--interactive", action="store_true")
     parser.add_argument("--monitor", action="store_true")
     parser.add_argument("--fps", type=int, choices=(20, 30, 60, 120), default=60)
     parser.add_argument("--frame", type=Path)
+    parser.add_argument("--gpu-socket", type=Path, help="Experimental DMA-BUF renderer socket")
     parser.add_argument("--permission", type=Path)
     parser.add_argument("--parent-window", default="")
     parser.add_argument("--preauthorize", action="store_true")
     parser.add_argument("--revoke-preauthorization", action="store_true")
     parser.add_argument("--extra", action="store_true")
     parser.add_argument("--release-shortcut", type=Path)
+    parser.add_argument("--place-presentation", type=Path)
+    parser.add_argument("--output-name", default="")
     parser.add_argument("--parent", type=int, default=0)
     parser.add_argument("directory", nargs="?", type=Path)
     parser.add_argument("width", nargs="?", type=int)
@@ -804,12 +839,35 @@ def main():
             revoke_screen_permissions(Gio, GLib)
             print("[]")
             return 0
+        if args.place_presentation:
+            from gi.repository import Gio, GLib
+            from kwin_workspace import PLACE_PRESENTATION, Workspace
+
+            portal = ScreenCast(Gio, GLib)
+            workspace = Workspace(portal, args.place_presentation.parent)
+            try:
+                result = workspace.run(PLACE_PRESENTATION, {"pid": args.parent, "output": args.output_name})
+            except (RuntimeError, GLib.Error):
+                result = {"placed": False}
+            write_json(args.place_presentation, result)
+            return 0
         gio, glib, gst = load_runtime()
         if args.check_json:
             print("[]")
+        elif args.check_gpu:
+            from gpu_capture import load_bindings
+
+            load_bindings()
         elif args.release_shortcut:
             portal = ScreenCast(gio, glib)
             run_shortcuts(portal, args.release_shortcut, args.parent)
+        elif args.gpu_socket and args.directory is None:
+            if args.interactive:
+                parser.error("Interactive GPU capture requires the normal capture session arguments")
+            from gpu_capture import stream
+
+            portal = ScreenCast(gio, glib, monitor=args.monitor, parent_window=args.parent_window)
+            stream(portal, gst, args.gpu_socket)
         elif not args.check:
             if args.directory is None or not args.width or not args.height:
                 parser.error("directory, width and height are required")
@@ -824,7 +882,7 @@ def main():
             if args.extra:
                 portal.notice = EXTRA_NOTICE
             capture(portal, gst, args.directory, args.width, args.height, args.interactive, args.fps, args.frame,
-                    args.parent)
+                    args.parent, args.gpu_socket)
     except Exception as error:
         if args.check_json or args.revoke_preauthorization:
             print(json.dumps([str(error)]))

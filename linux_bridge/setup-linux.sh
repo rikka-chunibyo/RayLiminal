@@ -27,19 +27,22 @@ has_python() {
 
 install_packages() {
     local scope="$1"
-    local -a manager tracking panels desktop_windows
+    local -a manager tracking panels desktop_windows kwin_build
     if command -v apt-get >/dev/null; then
         manager=(apt-get install)
+        kwin_build=(cmake g++ make kwin-dev qt6-declarative-dev)
         tracking=(python3)
         panels=(xvfb libx11-6 libxtst6 openbox)
-        desktop_windows=(python3-gi gir1.2-gstreamer-1.0 gstreamer1.0-plugins-base gstreamer1.0-pipewire)
+        desktop_windows=(python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-pipewire)
     elif command -v dnf >/dev/null; then
         manager=(dnf install)
+        kwin_build=(cmake gcc-c++ make kwin-devel qt6-qtdeclarative-devel)
         tracking=(python3)
         panels=(xorg-x11-server-Xvfb libX11 libXtst openbox)
         desktop_windows=(python3-gobject gstreamer1-plugins-base pipewire-gstreamer)
     elif command -v pacman >/dev/null; then
         manager=(pacman -S --needed)
+        kwin_build=(cmake gcc make kwin qt6-declarative)
         tracking=(python)
         panels=(xorg-server-xvfb libx11 libxtst openbox)
         desktop_windows=(python-gobject gst-plugins-base gst-plugin-pipewire)
@@ -57,6 +60,7 @@ install_packages() {
     fi
 
     case "$scope" in
+        kwin_build) as_root "${manager[@]}" "${kwin_build[@]}" ;;
         panels) as_root "${manager[@]}" "${tracking[@]}" "${panels[@]}" ;;
         desktop_windows) as_root "${manager[@]}" "${tracking[@]}" "${desktop_windows[@]}" ;;
         *) as_root "${manager[@]}" "${tracking[@]}" ;;
@@ -104,10 +108,9 @@ setup_tracking() {
 
 setup_kwin_pointer() {
     local bundle="$1" version current plugin_dir
-    version="$(cat -- "$bundle/kwin-version.txt")"
     current="$(kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }')"
-    if [[ -z "$version" || "$version" != "$current" ]]; then
-        echo "This pointer effect was built for KWin $version. Installed KWin version: ${current:-unknown}."
+    if [[ -z "$current" ]]; then
+        echo 'Could not determine the installed KWin version.' >&2
         return 1
     fi
     if command -v qtpaths6 >/dev/null; then
@@ -118,7 +121,54 @@ setup_kwin_pointer() {
         echo 'Could not find the Qt 6 plugin directory.'
         return 1
     fi
-    as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin_dir/kwin/effects/plugins/rayliminal-pointer.so"
+    local plugin="$plugin_dir/kwin/effects/plugins/rayliminal-pointer.so"
+    if pointer_matches "$plugin" "$current"; then
+        load_kwin_pointer
+        return
+    fi
+    version="$(cat -- "$bundle/kwin-version.txt" 2>/dev/null || true)"
+    if [[ "$version" == "$current" && -r "$bundle/rayliminal-pointer.so" ]]; then
+        as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin"
+    else
+        build_and_install_pointer "$current" "$plugin"
+    fi
+    load_kwin_pointer
+}
+
+pointer_matches() {
+    [[ -r "$1" ]] && LC_ALL=C grep -aqF "org.kde.kwin.EffectPluginFactory$2" "$1"
+}
+
+build_and_install_pointer() (
+    local version="$1" plugin="$2" build
+    if [[ ! -r "$script_dir/kwin_effect/CMakeLists.txt" ]]; then
+        echo 'The KWin pointer source is missing from this build.' >&2
+        return 1
+    fi
+    if (( EUID == 0 )); then
+        echo 'Run the KWin build as your regular desktop user.' >&2
+        return 1
+    fi
+    build="$(mktemp -d)"
+    trap 'rm -rf -- "$build"' EXIT
+    local -a configure=(cmake -S "$script_dir/kwin_effect" -B "$build"
+        -DCMAKE_BUILD_TYPE=Release "-DRAYLIMINAL_KWIN_VERSION=$version")
+    if ! command -v cmake >/dev/null || ! "${configure[@]}"; then
+        install_packages kwin_build
+        "${configure[@]}" || {
+            echo "Could not configure the pointer for KWin $version. See setup.log for the build error." >&2
+            return 1
+        }
+    fi
+    cmake --build "$build" --parallel 2
+    if ! pointer_matches "$build/rayliminal-pointer.so" "$version"; then
+        echo "The built pointer does not match KWin $version." >&2
+        return 1
+    fi
+    as_root install -D -m 0644 -- "$build/rayliminal-pointer.so" "$plugin"
+)
+
+load_kwin_pointer() {
     kwriteconfig6 --file kwinrc --group Plugins --key rayliminal-pointerEnabled true
     gdbus call --session --dest org.kde.KWin --object-path /Effects \
         --method org.kde.kwin.Effects.loadEffect rayliminal-pointer >/dev/null
@@ -131,18 +181,33 @@ setup_kwin_pointer() {
 }
 
 case "${1:-}" in
+    --full-kde)
+        bash "$0" "${3:---desktop-windows}"
+        if ! cmp -s "$script_dir/70-rayliminal.rules" /etc/udev/rules.d/70-rayliminal.rules; then
+            setup_tracking
+        fi
+        setup_kwin_pointer "${2:?Expected the effect bundle directory}"
+        exit ;;
+    --full-linux)
+        bash "$0"
+        if ! cmp -s "$script_dir/70-rayliminal.rules" /etc/udev/rules.d/70-rayliminal.rules; then
+            setup_tracking
+        fi
+        exit ;;
     --check) check_dependencies; exit ;;
     --tracking) setup_tracking; exit ;;
     --kwin-pointer) setup_kwin_pointer "${2:?Expected the effect bundle directory}"; exit ;;
-    --desktop-windows)
-        if ! has_python || ! python3 "$script_dir/desktop_window.py" --check; then
+    --desktop-windows|--gpu-capture)
+        check_flag=--check
+        [[ "$1" != --gpu-capture ]] || check_flag=--check-gpu
+        if ! has_python || ! python3 "$script_dir/desktop_window.py" "$check_flag"; then
             install_packages desktop_windows
         fi
-        python3 "$script_dir/desktop_window.py" --check
+        python3 "$script_dir/desktop_window.py" "$check_flag"
         echo 'Linux desktop window capture dependencies are ready.'
         exit ;;
     "") ;;
-    *) echo "Usage: $0 [--check | --tracking | --desktop-windows | --kwin-pointer DIRECTORY]" >&2; exit 2 ;;
+    *) echo "Usage: $0 [--check | --tracking | --desktop-windows | --gpu-capture | --full-linux | --full-kde DIRECTORY [--gpu-capture] | --kwin-pointer DIRECTORY]" >&2; exit 2 ;;
 esac
 
 if check_dependencies; then

@@ -29,6 +29,7 @@ var selected := -1
 var test_mode := false
 var window_sources: Array[Dictionary] = []
 var restore_ids: Array[int] = []
+var requested_screen_ids: Array[int] = []
 var restoring_id := -1
 # A share that waits for an answer in the system dialog.
 var pending_share := -1
@@ -157,10 +158,12 @@ func _ready() -> void:
 				displays.output_preferences.set_value("windows", "single_window", enabled)
 				displays.output_preferences.save("user://display.cfg")
 			)
-			displays.add_driver_controls(contents)
+			displays.prepare_setup()
 	if displays is AndroidDisplays:
 		header.add_child(displays.trackpad_button)
 
+	if displays is LinuxDisplays or displays is WindowsDisplays:
+		_button(header, "Setup", displays.open_setup)
 	var settings_row := _bar(stack)
 	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
 		_setup_capture(settings_row)
@@ -407,7 +410,7 @@ func _launch_window(app: String, label: String) -> void:
 	selected = panel_ids.size() - 1
 	if app == displays.SCREEN:
 		# Screens open one after the other.
-		restore_ids.append(panel_ids[selected])
+		requested_screen_ids.append(panel_ids[selected])
 	else:
 		displays.launch_app_panel(panel_ids[selected], app)
 		if share:
@@ -468,6 +471,7 @@ func _delete_panel(index: int) -> void:
 	panel_ids.remove_at(index)
 	window_sources.remove_at(index)
 	restore_ids.erase(id)
+	requested_screen_ids.erase(id)
 	if restoring_id == id:
 		restoring_id = -1
 	if displays != null:
@@ -1016,16 +1020,19 @@ func _load_layout() -> void:
 
 
 func _restore_next_app() -> void:
-	var output := displays.workspace_window()
-	if not ((is_instance_valid(output) and output.visible) or (vr != null and vr.active) or displays.is_output_active()):
-		return
+	var pending := requested_screen_ids
+	if pending.is_empty():
+		var output := displays.workspace_window()
+		if not ((is_instance_valid(output) and output.visible) or (vr != null and vr.active) or displays.is_output_active()):
+			return
+		pending = restore_ids
 	var now := Time.get_ticks_msec()
-	if (restoring_id >= 0 and not displays.is_live_panel(restoring_id)
+	if (panel_ids.has(restoring_id) and not displays.is_live_panel(restoring_id)
 			and not displays.has_launch_failed(restoring_id) and now < restore_deadline):
 		return
 	restoring_id = -1
-	while not restore_ids.is_empty():
-		var id: int = restore_ids.pop_front()
+	while not pending.is_empty():
+		var id: int = pending.pop_front()
 		var index := panel_ids.find(id)
 		if index >= 0:
 			var source := window_sources[index]

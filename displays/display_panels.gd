@@ -106,9 +106,14 @@ func upload_frame(index: int, pixels: PackedByteArray, size: Vector2i, ratio := 
 		captured[index] = ImageTexture.create_from_image(image)
 	else:
 		captured[index].update(image)
+	publish_capture(index, captured[index], ratio)
+
+
+func publish_capture(index: int, texture: ImageTexture, ratio := 0.0) -> void:
+	captured[index] = texture
 	if performance_enabled:
 		_screen_frame_counts[index] = _screen_frame_counts.get(index, 0) + 1
-	apply_frame.call(index, captured[index], ratio)
+	apply_frame.call(index, texture, ratio)
 
 
 func restore_texture(index: int) -> void:
@@ -121,6 +126,17 @@ func restore_texture(index: int) -> void:
 func panel_pixel(hit: Vector3, size: Vector2i) -> Vector2i:
 	return Vector2i(clampi(int(hit.x * size.x), 0, size.x - 1),
 		clampi(int(hit.y * size.y), 0, size.y - 1))
+
+
+func build_setup_dialog(content: Control) -> AcceptDialog:
+	var dialog := AcceptDialog.new()
+	dialog.title = tr("Setup")
+	dialog.ok_button_text = tr("Done")
+	dialog.initial_position = Window.WINDOW_INITIAL_POSITION_CENTER_MAIN_WINDOW_SCREEN
+	content.custom_minimum_size.x = 380
+	dialog.add_child(content)
+	add_child(dialog)
+	return dialog
 
 
 func add_button(parent: Control, label: String, callback: Callable, enabled: bool = true) -> Button:

@@ -5,15 +5,17 @@ signal tracking_setup_changed
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
 const HELPER := "res://linux_bridge/panel_host.py"
+const GPU_HELPER := "res://linux_bridge/gpu_capture.py"
 const WINDOW_HELPER := "res://linux_bridge/desktop_window.py"
 const KWIN_HELPER := "res://linux_bridge/kwin_workspace.py"
 const SETUP_HELPER := "res://linux_bridge/setup-linux.sh"
 const TRACKING_RULE := "res://linux_bridge/70-rayliminal.rules"
 const POINTER_SETUP := "--kwin-pointer"
+const KWIN_SOURCE := "res://linux_bridge/kwin_effect/"
+const KWIN_FILES := ["CMakeLists.txt", "metadata.json", "spatial_pointer.cpp"]
 const TRACKING_SETUP := "--tracking"
 const TRACKING_READY := "Glasses tracking is allowed. Unplug the glasses and reconnect them."
-const POINTER_INSTALL := "Clicks cannot reach this screen yet. In the main window, open Displays and choose Install KDE spatial pointer."
-const POINTER_ENABLE := "Clicks cannot reach this screen: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
+const POINTER_INSTALL := "Clicks cannot reach this screen yet. Open Setup in the main window and choose Install required components."
 const SWITCH_HINT := "%s switches keyboard and mouse between the glasses and the desktop."
 const INPUT_AWAY := "Keyboard and mouse are on the desktop. Press %s or click here to come back."
 const FRAME_HEADER := 20
@@ -23,6 +25,8 @@ var published_input_side: Dictionary = {}
 var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
 var presented_connector := ""
+var placement_pid := 0
+var pending_placement := ""
 var screen_topology: Array[Rect2i] = []
 var physical_connectors: Dictionary = {}
 
@@ -32,7 +36,7 @@ var setup_notice := VBoxContainer.new()
 var setup_status := Label.new()
 var setup_hint := Label.new()
 var install_setup: Button
-var install_pointer: Button
+var setup_dialog: AcceptDialog
 var allow_tracking: Button
 var tracking_notice := ""
 var setup_option := ""
@@ -55,6 +59,8 @@ var failed_launches: Array = []
 var spatial_input_tick := 0
 var last_interaction_stamp := 0
 var native_pointer_active := false
+var gpu_receivers: Dictionary[int, Object] = {}
+var gpu_serials: Dictionary[int, int] = {}
 var app_query: Thread
 var installed_apps: Array = []
 var managed_desktop := (
@@ -66,8 +72,6 @@ var managed_desktop := (
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	super.setup(view, selected, apply, restore)
 	var contents := build_display_menu(menu, screens, _present, spatial_output.stop)
-	if managed_desktop:
-		add_button(contents, "Screen permissions", manage_screen_consent)
 	spatial_output.stopped.connect(func() -> void: remember_output("linux", null))
 	spatial_output.input_wanted.connect(func() -> void: _switch_input(false))
 	spatial_output.title = "RayLiminal Spatial Output"
@@ -80,15 +84,14 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.text = "Use Add screen on the glasses display."
 	contents.add_child(status)
-	install_pointer = add_button(contents, "Install KDE spatial pointer", _run_setup.bind(POINTER_SETUP))
-	var bundle := OS.get_executable_path().get_base_dir()
-	install_pointer.visible = managed_desktop and FileAccess.file_exists(bundle.path_join("kwin-version.txt"))
 	for label in [setup_status, setup_hint]:
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		setup_notice.add_child(label)
 	var setup_actions := HBoxContainer.new()
 	setup_notice.add_child(setup_actions)
-	install_setup = add_button(setup_actions, "Install Linux support", _run_setup.bind(""))
+	install_setup = add_button(setup_actions, "Install required components", _run_setup.bind(""))
+	if managed_desktop:
+		add_button(setup_actions, "Screen permissions", manage_screen_consent)
 	add_button(setup_actions, "Check again", _check_dependencies)
 	# The main window shows this button beside its tracking status.
 	allow_tracking = Button.new()
@@ -100,12 +103,18 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_timer.autostart = true
 	setup_timer.timeout.connect(_poll_setup)
 	setup_timer.timeout.connect(_restore_output)
+	setup_timer.timeout.connect(_poll_placement)
 	add_child(setup_timer)
-	setup_notice.hide()
-	contents.add_child(setup_notice)
+	setup_dialog = build_setup_dialog(setup_notice)
 	set_process(false)
 	if not managed_desktop:
 		_refresh_apps()
+
+
+func open_setup() -> void:
+	if setup_pid <= 0:
+		_check_dependencies()
+	setup_dialog.popup_centered()
 
 
 func open_menu() -> void:
@@ -120,7 +129,7 @@ func open_menu() -> void:
 		var item := screens.item_count
 		screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y])
 		screens.set_item_metadata(item, index)
-		if (spatial_output.visible and index == spatial_output.current_screen) or (
+		if (spatial_output.visible and screen_topology[index] == presented_screen) or (
 				not spatial_output.visible and screens.get_item_metadata(suggested) == control_screen):
 			suggested = item
 	screens.custom_minimum_size.y = 8 + 28 * clampi(screens.item_count, 1, 4)
@@ -166,11 +175,10 @@ func _update_setup_notice() -> void:
 	if setup_pid > 0:
 		return
 	var missing := not missing_dependencies.is_empty()
-	setup_notice.visible = missing or not dependency_problem.is_empty()
+
 	setup_status.text = ", ".join(missing_dependencies) if managed_desktop and missing else (
 		tr("App panel dependencies missing: %s") % ", ".join(missing_dependencies) if missing else tr(dependency_problem)
 	)
-	install_setup.visible = missing
 	install_setup.disabled = false
 	setup_hint.text = "Approve the system prompt to install the required Linux packages."
 	setup_hint.visible = missing
@@ -187,13 +195,15 @@ func _run_setup(option: String) -> void:
 	var result_path := setup_directory.path_join("result")
 	if FileAccess.file_exists(result_path):
 		DirAccess.remove_absolute(result_path)
-	if option.is_empty() and managed_desktop:
-		option = "--desktop-windows"
-	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" >"$3" 2>&1; printf "%s" "$?" >"$4"'
+	if option.is_empty():
+		option = "--full-kde" if managed_desktop else "--full-linux"
+	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" "$6" >"$3" 2>&1; printf "%s" "$?" >"$4"'
 	setup_pid = OS.create_process("bash", PackedStringArray(["-c", wrapper, "rayliminal-setup",
 		setup_directory.path_join(SETUP_HELPER.get_file()), option,
-		log_path, result_path, OS.get_executable_path().get_base_dir()]))
+		log_path, result_path, OS.get_executable_path().get_base_dir(),
+		"--gpu-capture" if managed_desktop and "--gpu-capture" in OS.get_cmdline_user_args() else ""]))
 	_update_setup_buttons()
+	setup_hint.show()
 	if setup_pid <= 0:
 		_report_setup("Could not start Linux setup.")
 	elif setup_option == POINTER_SETUP:
@@ -208,18 +218,29 @@ func _write_setup_files() -> bool:
 	setup_directory = ProjectSettings.globalize_path("user://linux-setup-%d" % OS.get_process_id())
 	if DirAccess.make_dir_recursive_absolute(setup_directory) != OK:
 		return false
-	for resource: String in [SETUP_HELPER, HELPER, WINDOW_HELPER, TRACKING_RULE]:
+	for resource: String in [SETUP_HELPER, HELPER, WINDOW_HELPER, TRACKING_RULE, GPU_HELPER]:
 		var contents := FileAccess.get_file_as_string(resource)
 		var file := FileAccess.open(setup_directory.path_join(resource.get_file()), FileAccess.WRITE)
 		if file == null or contents.is_empty():
 			return false
 		file.store_string(contents)
 		file.close()
+	if managed_desktop:
+		var source_directory := setup_directory.path_join("kwin_effect")
+		if DirAccess.make_dir_recursive_absolute(source_directory) != OK:
+			return false
+		for filename: String in KWIN_FILES:
+			var source := FileAccess.get_file_as_bytes(KWIN_SOURCE.path_join(filename))
+			var destination := FileAccess.open(source_directory.path_join(filename), FileAccess.WRITE)
+			if source.is_empty() or destination == null:
+				return false
+			destination.store_buffer(source)
+			destination.close()
 	return true
 
 
 func _update_setup_buttons() -> void:
-	for button: Button in [install_setup, install_pointer, allow_tracking]:
+	for button: Button in [install_setup, allow_tracking]:
 		button.disabled = setup_pid > 0
 
 
@@ -255,11 +276,9 @@ func _poll_setup() -> void:
 	if setup_option == POINTER_SETUP:
 		_report_setup(_setup_result("KDE pointer setup did not finish."))
 		return
-	if _check_dependencies():
-		status.text = "Linux support is ready. Use Add screen on the glasses display."
-		return
-	if not succeeded:
-		_report_setup(_setup_result("Linux setup did not finish."))
+	_check_dependencies()
+	setup_hint.show()
+	_report_setup(tr("Required components are installed.") if succeeded else _setup_result("Linux setup did not finish."))
 
 
 func _notification(what: int) -> void:
@@ -284,7 +303,7 @@ func _present() -> void:
 		open_menu()
 		return
 	menu.hide()
-	if target != get_window().current_screen:
+	if _needs_kwin_placement() or target != get_window().current_screen:
 		remember_output("linux", {"size": screen_topology[target].size, "connector": _connector(target)})
 	else:
 		remember_output("linux", null)
@@ -294,7 +313,11 @@ func _present() -> void:
 func _present_screen(target: int) -> void:
 	presented_screen = _screen_area(target)
 	presented_connector = _connector(target)
-	spatial_output.present(preview, target)
+	var place_with_kwin := _needs_kwin_placement() and not presented_connector.is_empty()
+	spatial_output.present(preview, target, not place_with_kwin)
+	if place_with_kwin:
+		pending_placement = presented_connector
+		_poll_placement()
 	spatial_output.is_input_away = false
 	spatial_output.controls.set_away("")
 	switch_serial += 1
@@ -304,16 +327,41 @@ func _present_screen(target: int) -> void:
 	output_started.emit()
 
 
+func _needs_kwin_placement() -> bool:
+	return managed_desktop and DisplayServer.get_name().to_lower() == "wayland"
+
+
+func _poll_placement() -> void:
+	if placement_pid > 0:
+		if OS.is_process_running(placement_pid):
+			return
+		placement_pid = 0
+		var result_path := instance_dir.path_join("presentation-result.json")
+		var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path)) if FileAccess.file_exists(result_path) else null
+		if spatial_output.visible and pending_placement.is_empty() and (not result is Dictionary or not result.get("placed", false)):
+			spatial_output.controls.show_notice("KDE could not move the presentation to the selected display.")
+	if not spatial_output.visible:
+		pending_placement = ""
+	if pending_placement.is_empty() or not _ensure_backend():
+		return
+	var result_path := instance_dir.path_join("presentation-result.json")
+	if FileAccess.file_exists(result_path):
+		DirAccess.remove_absolute(result_path)
+	placement_pid = OS.create_process("python3", [instance_dir.path_join("desktop_window.py"),
+		"--place-presentation", result_path, "--output-name", pending_placement, "--parent", str(OS.get_process_id())])
+	pending_placement = ""
+
+
 func _restore_output() -> void:
 	if DisplayServer.get_name() == "headless" or menu.visible:
 		return
 	_refresh_output_topology()
 	if spatial_output.visible:
-		var current := spatial_output.current_screen
 		var candidates := matching_outputs(screen_topology, physical_connectors, presented_connector,
 			presented_screen.size, -1, presented_screen)
 		if candidates.size() == 1:
-			if current != candidates[0] or screen_topology[candidates[0]] != presented_screen:
+			# Wayland reports screen zero regardless of where KWin placed the window.
+			if screen_topology[candidates[0]] != presented_screen:
 				_present_screen(candidates[0])
 		else:
 			spatial_output.stop(false)
@@ -323,7 +371,8 @@ func _restore_output() -> void:
 	var target: Variant = preferred_output("linux")
 	if target is Dictionary:
 		var candidates := matching_outputs(screen_topology, physical_connectors,
-			target.get("connector", ""), target.get("size", Vector2i.ZERO), get_window().current_screen)
+			target.get("connector", ""), target.get("size", Vector2i.ZERO),
+			-1 if _needs_kwin_placement() else get_window().current_screen)
 		if candidates.size() == 1:
 			_present_screen(candidates[0])
 
@@ -410,7 +459,7 @@ func _ensure_backend() -> bool:
 	if DirAccess.make_dir_recursive_absolute(instance_dir) != OK:
 		status.text = "Could not create the Linux display workspace."
 		return false
-	for resource: String in [HELPER, WINDOW_HELPER, KWIN_HELPER]:
+	for resource: String in [HELPER, WINDOW_HELPER, KWIN_HELPER, GPU_HELPER]:
 		var source := FileAccess.get_file_as_string(resource)
 		var script := FileAccess.open(instance_dir.path_join(resource.get_file()), FileAccess.WRITE)
 		if source.is_empty() or script == null:
@@ -507,16 +556,18 @@ func manage_screen_consent() -> void:
 		if enabled:
 			var result: Variant = _query_helper(FileAccess.get_file_as_string(WINDOW_HELPER), "--revoke-preauthorization")
 			if not result is Array or not result.is_empty():
-				status.text = tr("KDE could not revoke RayLiminal's screen permissions.")
+				setup_hint.show()
+				setup_hint.text = tr("KDE could not revoke RayLiminal's screen permissions.")
 				dialog.queue_free()
 				return
 		output_preferences.set_value("linux", "preauthorize", not enabled)
 		output_preferences.save("user://display.cfg")
-		status.text = tr("Prompt-free screens are disabled.") if enabled else tr("Prompt-free screens are enabled.")
+		setup_hint.show()
+		setup_hint.text = tr("Prompt-free screens are disabled.") if enabled else tr("Prompt-free screens are enabled.")
 		dialog.queue_free()
 	)
 	dialog.canceled.connect(dialog.queue_free)
-	add_child(dialog)
+	setup_dialog.add_child(dialog)
 	dialog.popup_centered()
 
 
@@ -544,9 +595,59 @@ func launch_app_panel(id: int, app: String) -> void:
 		"fps": capture_rate, "managed": managed_desktop, "parent_window": parent_window,
 		"preauthorize": output_preferences.get_value("linux", "preauthorize", false) == true}
 	if app == SCREEN and managed_desktop and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
-		status.text = "Install Linux support from the Displays settings first."
+		status.text = "Open Setup and install the required components first."
 	elif managed_desktop or app != SCREEN or pid > 0 or _check_dependencies():
-		_command("launch", id, capture)
+		if managed_desktop:
+			var socket_path := _open_gpu_receiver(id)
+			if not socket_path.is_empty():
+				capture["gpu_socket"] = socket_path
+		if not _command("launch", id, capture):
+			_close_gpu_receiver(id)
+
+
+func _open_gpu_receiver(id: int) -> String:
+	if "--gpu-capture" not in OS.get_cmdline_user_args():
+		return ""
+	var driver := RenderingServer.get_current_rendering_driver_name()
+	var runtime := OS.get_environment("XDG_RUNTIME_DIR")
+	if DisplayServer.get_name().to_lower() != "wayland" or driver not in ["opengl3", "opengl3_es"] or not runtime.is_absolute_path():
+		return ""
+	if not ClassDB.class_exists("RayLiminalGpuReceiver"):
+		var extension := OS.get_environment("RAYLIMINAL_GPU_EXTENSION")
+		if not extension.is_absolute_path() or GDExtensionManager.load_extension(extension) != GDExtensionManager.LOAD_STATUS_OK:
+			push_warning("GPU capture extension unavailable. Using CPU capture.")
+			return ""
+	if not ClassDB.class_exists("RayLiminalGpuReceiver"):
+		return ""
+	var receiver: Object = ClassDB.instantiate("RayLiminalGpuReceiver")
+	var path := runtime.path_join("rl-gpu-%d-%d-%d.sock" % [OS.get_process_id(), id, Time.get_ticks_usec()])
+	if not receiver.listen_for_frames(path):
+		return ""
+	gpu_receivers[id] = receiver
+	return path
+
+
+func _close_gpu_receiver(id: int) -> void:
+	gpu_receivers.erase(id)
+	gpu_serials.erase(id)
+
+
+func _poll_gpu_receiver(id: int) -> void:
+	var receiver: Object = gpu_receivers.get(id)
+	if receiver == null:
+		return
+	var frame: Dictionary = receiver.snapshot()
+	if frame.get("failed", false):
+		_close_gpu_receiver(id)
+		return
+	var serial: int = frame.get("serial", 0)
+	if serial > gpu_serials.get(id, 0) and id in panel_ids:
+		var texture: ImageTexture = frame["texture"]
+		gpu_serials[id] = serial
+		panel_sizes[id] = Vector2i(texture.get_size())
+		publish_capture(id, texture, texture.get_size().aspect())
+	# The closure retains the receiver if the panel closes before this render call.
+	RenderingServer.call_on_render_thread(func() -> void: receiver.receive_frame())
 
 
 func high_rate_note() -> String:
@@ -560,6 +661,7 @@ func has_launch_failed(id: int) -> bool:
 
 
 func stop_app_panel(id: int) -> void:
+	_close_gpu_receiver(id)
 	if pid > 0 and id >= 0:
 		_command("stop", id)
 
@@ -591,7 +693,7 @@ func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 			_command("portal_pointer", index, {"xy": [hit.x, hit.y], "button": button, "pressed": pressed})
 			return
 		if not native_pointer_active and button == MOUSE_BUTTON_LEFT and pressed:
-			spatial_output.controls.show_notice(POINTER_INSTALL if install_pointer.visible else POINTER_ENABLE)
+			spatial_output.controls.show_notice(POINTER_INSTALL)
 		return
 	if index not in active or index in desktop_windows or button < 0 or button > 5:
 		return
@@ -701,8 +803,12 @@ func _process(_delta: float) -> void:
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
 		desktop_monitors = state.get("desktop_monitors", []).map(func(id: Variant) -> int: return int(id))
 		failed_launches = state.get("failed", []).map(func(id: Variant) -> int: return int(id))
+		for index: int in gpu_receivers.keys():
+			if index in failed_launches:
+				_close_gpu_receiver(index)
 		for index: int in active:
 			if index not in next:
+				_close_gpu_receiver(index)
 				restore_texture(index)
 				frame_ids.erase(index)
 				source_sizes.erase(index)
@@ -715,6 +821,7 @@ func _process(_delta: float) -> void:
 		if status.text != message:
 			status.text = message
 	for index: int in active:
+		_poll_gpu_receiver(index)
 		var file := FileAccess.open(frames_dir.path_join("panel-%d.rgba" % index), FileAccess.READ)
 		if file == null or file.get_length() < FRAME_HEADER:
 			continue
@@ -725,6 +832,7 @@ func _process(_delta: float) -> void:
 		if file.get_length() != FRAME_HEADER + pixel_bytes:
 			continue
 		if serial != frame_ids.get(index, 0):
+			_close_gpu_receiver(index)
 			frame_ids[index] = serial
 			panel_sizes[index] = resolution
 			_read_source_size(index, resolution)
@@ -752,6 +860,8 @@ func _panel_size(index: int) -> Vector2i:
 
 
 func _clear_backend() -> void:
+	gpu_receivers.clear()
+	gpu_serials.clear()
 	for index: int in active:
 		restore_texture(index)
 	active.clear()

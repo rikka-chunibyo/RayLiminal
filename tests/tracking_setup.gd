@@ -51,14 +51,14 @@ func run() -> void:
 	displays._run_setup(LinuxDisplays.POINTER_SETUP)
 	checks["one setup at a time"] = (
 		displays.setup_option == LinuxDisplays.TRACKING_SETUP
-		and displays.install_setup.disabled and displays.install_pointer.disabled and displays.allow_tracking.disabled
+		and displays.install_setup.disabled and displays.allow_tracking.disabled
 	)
 
 	finish(displays, "1", "Error executing command as another user: Not authorized\n\nThis incident has been reported.\n")
 	checks["error shown"] = (
 		main.status.text == "Error executing command as another user: Not authorized"
 		and displays.allow_tracking.visible and not displays.allow_tracking.disabled
-		and not displays.install_setup.disabled and not displays.install_pointer.disabled
+		and not displays.install_setup.disabled
 	)
 	finish(displays, "1", "")
 	checks["silent failure shown"] = main.status.text == tr("Glasses tracking setup did not finish.")

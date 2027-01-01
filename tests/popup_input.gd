@@ -165,9 +165,8 @@ func run() -> void:
 	check("app is a target", targets().any(func(panel: Dictionary) -> bool: return panel["output"] == "Virtual-1"))
 	click(middle)
 	await process_frame
-	check("missing effect is explained", controls.message == LinuxDisplays.POINTER_ENABLE)
+	check("missing effect is explained", controls.message == LinuxDisplays.POINTER_INSTALL)
 	controls.notice_until = 0
-	displays.install_pointer.show()
 	click(middle)
 	await process_frame
 	check("explained again, with the installer", controls.message == LinuxDisplays.POINTER_INSTALL)

@@ -938,3 +938,24 @@ msgstr "Windows 无法使用此显示模式（%s）。"
 
 msgid "Single-window output"
 msgstr "单窗口输出"
+
+msgid "Setup"
+msgstr "设置"
+
+msgid "Install required components"
+msgstr "安装所需依赖"
+
+msgid "Required components are installed."
+msgstr "所需依赖已安装。"
+
+msgid "Virtual display driver installed."
+msgstr "虚拟显示驱动已安装。"
+
+msgid "The virtual display driver is required to add screens."
+msgstr "添加屏幕需要虚拟显示驱动。"
+
+msgid "Open Setup and install the required components first."
+msgstr "请先打开设置并安装所需依赖。"
+
+msgid "Clicks cannot reach this screen yet. Open Setup in the main window and choose Install required components."
+msgstr "点击暂时无法传入此屏幕。请在主窗口打开设置并选择安装所需依赖。"

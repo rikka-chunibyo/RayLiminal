@@ -46,6 +46,35 @@ const outputUnder = ({x, y}) => workspace.screens.find(({geometry: area}) =>
     x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height);
 """ % VIRTUAL_PREFIX
 
+PLACE_PRESENTATION = OUTPUT_KINDS + """
+const output = workspace.screens.find(screen => screen.name === target.output && !isVirtual(screen));
+let placed = false;
+let requested = false;
+const move = () => {
+    const scene = findScene();
+    if (requested || !scene) return;
+    requested = true;
+    const finish = () => {
+        if (placed || !scene.output || scene.output.name !== output.name) return;
+        placed = true;
+        scene.fullScreen = true;
+        send({placed: true, output: scene.output.name});
+    };
+    scene.outputChanged.connect(finish);
+    if (!scene.output || scene.output.name !== output.name) workspace.sendClientToScreen(scene, output);
+    finish();
+};
+if (output) {
+    workspace.windowAdded.connect(window => {
+        if (window.pid === target.pid) window.captionChanged.connect(move);
+        move();
+    });
+    move();
+} else {
+    send({placed: false});
+}
+"""
+
 # Runs as long as the glasses view is open.
 SHORTCUTS = OUTPUT_KINDS + """
 // The mouse may still be on a normal screen because it never entered the glasses view.

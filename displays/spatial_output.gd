@@ -29,7 +29,7 @@ func _ready() -> void:
 	set_process(false)
 
 
-func present(preview: Viewport, screen: int) -> void:
+func present(preview: Viewport, screen: int, fullscreen := true) -> void:
 	source = preview.get_camera_3d()
 	if source == null:
 		return
@@ -44,7 +44,8 @@ func present(preview: Viewport, screen: int) -> void:
 	show()
 	# Position the native window before entering fullscreen on its monitor.
 	current_screen = screen
-	mode = Window.MODE_FULLSCREEN
+	if fullscreen:
+		mode = Window.MODE_FULLSCREEN
 	controls.reset_pointer.call_deferred()
 	set_process(true)
 

@@ -8,12 +8,13 @@ class Displays extends "res://displays/linux_displays.gd":
 	var launched: Array = []
 	var stopped: Array = []
 	var failed: Array = []
+	var output_active := false
 
 	func launch_app_panel(id: int, app: String) -> void:
 		launched.append([id, app])
 
 	func is_output_active() -> bool:
-		return true
+		return output_active
 
 	func has_launch_failed(id: int) -> bool:
 		return id in failed
@@ -46,6 +47,7 @@ func run() -> void:
 	var original: Node = main.displays
 	var displays := Displays.new()
 	displays.managed_desktop = true
+	displays.spatial_output.hide()
 	displays.panel_ids = main.panel_ids
 	displays.allow_tracking = Button.new()
 	displays.add_child(displays.allow_tracking)
@@ -57,7 +59,7 @@ func run() -> void:
 	main._restore_next_app()
 	main._restore_next_app()
 	var ids: Array[int] = main.panel_ids.duplicate()
-	check("one at a time", displays.launched == [[ids[0], displays.SCREEN]])
+	check("an explicit screen opens while the output is hidden, one at a time", displays.launched == [[ids[0], displays.SCREEN]])
 	displays.captured[ids[0]] = null
 	main._restore_next_app()
 	check("then the next", displays.launched.size() == 2 and displays.launched[1] == [ids[1], displays.SCREEN])
@@ -101,6 +103,19 @@ func run() -> void:
 		{"type": "app", "app": displays.SCREEN, "label": "Screen 2", "portrait": true},
 		{"type": "app", "app": displays.DESKTOP_MONITOR, "label": "Share entire monitor"},
 	] and main.workspace.is_portrait(1))
+
+	displays.launched.clear()
+	main._restore_next_app()
+	check("saved screens wait for the output", displays.launched.is_empty())
+	main._launch_window(displays.SCREEN, "")
+	var requested: int = main.panel_ids[-1]
+	main._restore_next_app()
+	check("an explicit screen can start before saved screens", displays.launched == [[requested, displays.SCREEN]])
+	displays.captured[requested] = null
+	displays.output_active = true
+	main._restore_next_app()
+	check("saved screens start after the output returns", displays.launched.size() == 2
+		and displays.launched[1] == [main.panel_ids[0], displays.SCREEN])
 
 	main.displays = original
 	displays.free()
