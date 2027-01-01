@@ -118,6 +118,19 @@ class X11:
                                *([C.POINTER(integer)] * 4), C.POINTER(C.c_uint))
 
 
+def take_json_request(path):
+    """Claim one publication without unlinking a newer request written to the same path."""
+    claimed = path.with_name(path.name + ".processing")
+    try:
+        path.replace(claimed)
+    except FileNotFoundError:
+        return None
+    try:
+        return json.loads(claimed.read_text())
+    finally:
+        claimed.unlink(missing_ok=True)
+
+
 def atomic_write(path, *parts):
     pending = path.with_suffix(".tmp")
     with pending.open("wb") as file:
@@ -684,13 +697,16 @@ def main(instance, parent):
                         slot.frame_path.unlink(missing_ok=True)
                 last_status = display_status("Screens removed. Your apps are still open.")
             if pointer_move.exists():
-                # Only the session of an open screen may move the pointer.
-                slot = next((slot for slot in slots.values()
-                             if isinstance(slot, DesktopCapture) and slot.managed and slot.ready), None)
-                if slot:
-                    move = {**json.loads(pointer_move.read_text()), "action": "portal_motion"}
-                    atomic_write(slot.directory / "pointer-move.input", json.dumps(move).encode())
-                pointer_move.unlink(missing_ok=True)
+                try:
+                    move = take_json_request(pointer_move)
+                    # Only the session of an open screen may move the pointer.
+                    slot = next((slot for slot in slots.values()
+                                 if isinstance(slot, DesktopCapture) and slot.managed and slot.ready), None)
+                    if slot and isinstance(move, dict):
+                        move["action"] = "portal_motion"
+                        atomic_write(slot.directory / "pointer-move.input", json.dumps(move).encode())
+                except (OSError, ValueError) as error:
+                    print(f"Could not read desktop pointer movement: {error}", file=sys.stderr)
             for path in sorted(instance.glob("*.request")):
                 index = action = None
                 try:

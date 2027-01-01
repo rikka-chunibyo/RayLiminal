@@ -439,15 +439,6 @@ class VirtualMonitor:
             self.wait(self.is_ready, 2)
 
 
-def take_request(path):
-    """Read and remove a request of the panel host."""
-    request = path.with_suffix(".processing")
-    path.replace(request)
-    contents = json.loads(request.read_text())
-    request.unlink()
-    return contents
-
-
 class Stream:
     """The picture of a shared source.
 
@@ -552,7 +543,7 @@ def write_status(directory, message):
 
 
 def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_path=None, parent=0, gpu_socket=None):
-    from panel_host import FramePacer
+    from panel_host import FramePacer, take_json_request
 
     workspace = monitor = None
     if screen:
@@ -583,11 +574,11 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
     def forward_pending_input():
         for path in sorted(directory.glob("*.input")):
             try:
-                portal.forward_input(node, (width, height), json.loads(path.read_text()))
-            except portal.glib.Error as error:
+                request = take_json_request(path)
+                if request is not None:
+                    portal.forward_input(node, (width, height), request)
+            except (OSError, ValueError, TypeError, KeyError, portal.glib.Error) as error:
                 print(f"Desktop input failed: {error}", file=sys.stderr)
-            finally:
-                path.unlink(missing_ok=True)
 
     try:
         if workspace:
@@ -683,7 +674,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                     raise RuntimeError("Window capture failed: " + error)
                 break
             if resolution_request.exists():
-                new_size = tuple(take_request(resolution_request)["size"])
+                new_size = tuple(take_json_request(resolution_request)["size"])
                 if new_size != (width, height):
                     width, height = new_size
                     stream.width, stream.height = new_size
@@ -695,7 +686,7 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                     stream.connect()
             if monitor:
                 if turn_request.exists():
-                    monitor.turn(take_request(turn_request)["portrait"])
+                    monitor.turn(take_json_request(turn_request)["portrait"])
                 monitor.check_turn()
                 stream.check()
             if workspace:

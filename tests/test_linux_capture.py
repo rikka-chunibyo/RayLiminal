@@ -226,6 +226,25 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(owner(""), "")
 
 
+class CaptureRequestTests(unittest.TestCase):
+    def test_new_pointer_input_survives_processing_the_previous_input(self):
+        from panel_host import take_json_request
+
+        with tempfile.TemporaryDirectory() as name:
+            request = Path(name) / "pointer-move.input"
+            request.write_text('{"dx": 2}')
+            read_text = Path.read_text
+
+            def read_claimed(path):
+                request.write_text('{"dx": 5}')
+                return read_text(path)
+
+            with patch.object(Path, "read_text", read_claimed):
+                self.assertEqual(take_json_request(request), {"dx": 2})
+            self.assertEqual(take_json_request(request), {"dx": 5})
+            self.assertEqual(list(request.parent.iterdir()), [])
+
+
 class CaptureTests(unittest.TestCase):
     size = (4, 2)
     pixels = bytes(range(32))
