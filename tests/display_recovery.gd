@@ -1,8 +1,16 @@
 extends SceneTree
 
 const LinuxDisplays = preload("res://displays/linux_displays.gd")
+const WindowsDisplays = preload("res://displays/windows_displays.gd")
 const AndroidDisplays = preload("res://displays/android_displays.gd")
 const Controls = preload("res://displays/glasses_controls.gd")
+
+
+class OfflineWindowsDisplays extends WindowsDisplays:
+	var launched: Array[int] = []
+
+	func _launch_capture(id: int, _app: String) -> void:
+		launched.append(id)
 
 
 class Bridge:
@@ -53,7 +61,42 @@ func _initialize() -> void:
 	run.call_deferred()
 
 
+func test_disconnected_windows_leases() -> bool:
+	var helper := "cmd.exe" if OS.get_name() == "Windows" else "/bin/sh"
+	var args := ["/C", "exit 0"] if OS.get_name() == "Windows" else ["-c", "exit 0"]
+	var pid := OS.create_process(helper, args)
+	if pid <= 0:
+		return false
+	for attempt in 30:
+		if not OS.is_process_running(pid):
+			break
+		await create_timer(0.02).timeout
+
+	var displays := OfflineWindowsDisplays.new()
+	var directory := ProjectSettings.globalize_path("user://dead-lease-%d" % Time.get_ticks_usec())
+	for id in [1, 2]:
+		var path := directory.path_join(str(id))
+		DirAccess.make_dir_recursive_absolute(path)
+		var result := FileAccess.open(path.path_join("result"), FileAccess.WRITE)
+		result.store_string("DISPLAY2")
+		result.close()
+		displays.leases[id] = {"pid": pid, "directory": path, "pending": id == 1,
+			"deadline": Time.get_ticks_msec() + 5000, "portrait": false}
+	displays._poll_leases()
+	var passed := displays.leases.is_empty() and displays.released.is_empty() and displays.launched.is_empty()
+	for id in [1, 2]:
+		passed = passed and not DirAccess.dir_exists_absolute(directory.path_join(str(id)))
+	DirAccess.remove_absolute(directory)
+	await process_frame
+	displays.free()
+	return passed
+
+
 func run() -> void:
+	if not await test_disconnected_windows_leases():
+		push_error("Windows must discard disconnected leases and their stale capture targets.")
+		quit(1)
+		return
 	var laptop := Rect2i(0, 0, 1920, 1080)
 	var glasses := Rect2i(1920, 0, 1920, 1080)
 	var virtual := Rect2i(3840, 0, 1920, 1080)

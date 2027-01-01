@@ -987,3 +987,6 @@ msgstr "已创建 RayLiminal 启动项。"
 
 msgid "RayLiminal shortcut removed."
 msgstr "已移除 RayLiminal 启动项。"
+
+msgid "Windows virtual screen disconnected."
+msgstr "Windows 虚拟屏幕已断开。"

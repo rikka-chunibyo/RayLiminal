@@ -78,12 +78,17 @@ func _start_lease(id: int, portrait: bool) -> void:
 func _poll_leases() -> void:
 	for id: int in leases.keys():
 		var lease := leases[id]
+		var running := OS.is_process_running(lease.pid)
 		if not lease.pending:
-			_poll_mode(id, lease)
+			if running:
+				_poll_mode(id, lease)
+			else:
+				stop_app_panel(id)
+				_failed(id, "Windows virtual screen disconnected.")
 			continue
 		var path: String = lease.directory.path_join("result")
 		var result := FileAccess.get_file_as_string(path).strip_edges() if FileAccess.file_exists(path) else ""
-		if result.begins_with("DISPLAY") and result.substr(7).is_valid_int():
+		if running and result.begins_with("DISPLAY") and result.substr(7).is_valid_int():
 			lease.pending = false
 			lease.modes = _read_modes(lease.directory)
 			_launch_capture(id, result)
@@ -93,7 +98,7 @@ func _poll_leases() -> void:
 					_queue_mode(id, size, lease.portrait)
 				elif lease.portrait and not _queue_mode(id, current_screen_resolution(id), true):
 					notice = "This Windows screen does not support portrait at its current resolution."
-		elif not result.is_empty() or not OS.is_process_running(lease.pid) or Time.get_ticks_msec() >= int(lease.deadline):
+		elif not result.is_empty() or not running or Time.get_ticks_msec() >= int(lease.deadline):
 			_release_lease(id)
 			if result == "error 259":
 				for entry: Dictionary in app_entries():
