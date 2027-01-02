@@ -28,21 +28,22 @@ has_python() {
 install_packages() {
     local scope="$1"
     local -a manager tracking panels desktop_windows kwin_build
+    # KWin looks for more than its own development package installs.
     if command -v apt-get >/dev/null; then
         manager=(apt-get install)
-        kwin_build=(cmake g++ make kwin-dev qt6-declarative-dev)
+        kwin_build=(cmake extra-cmake-modules g++ make pkgconf kwin-dev libdrm-dev libwayland-dev qt6-declarative-dev)
         tracking=(python3)
         panels=(xvfb libx11-6 libxtst6 openbox)
         desktop_windows=(python3-gi gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base gstreamer1.0-pipewire)
     elif command -v dnf >/dev/null; then
         manager=(dnf install)
-        kwin_build=(cmake gcc-c++ make kwin-devel qt6-qtdeclarative-devel)
+        kwin_build=(cmake extra-cmake-modules gcc-c++ make pkgconf-pkg-config kwin-devel libdrm-devel wayland-devel qt6-qtdeclarative-devel)
         tracking=(python3)
         panels=(xorg-x11-server-Xvfb libX11 libXtst openbox)
         desktop_windows=(python3-gobject gstreamer1-plugins-base pipewire-gstreamer)
     elif command -v pacman >/dev/null; then
         manager=(pacman -S --needed)
-        kwin_build=(cmake gcc make kwin qt6-declarative)
+        kwin_build=(cmake extra-cmake-modules gcc make pkgconf kwin qt6-declarative)
         tracking=(python)
         panels=(xorg-server-xvfb libx11 libxtst openbox)
         desktop_windows=(python-gobject gst-plugins-base gst-plugin-pipewire)
