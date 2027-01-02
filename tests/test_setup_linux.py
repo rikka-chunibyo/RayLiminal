@@ -1,6 +1,7 @@
 """Linux package setup and user launcher checks without privileged operations."""
 
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -62,7 +63,7 @@ class PointerAndShortcutTests(unittest.TestCase):
     def test_kwin_version_must_match_the_plugin_iid_exactly(self):
         with tempfile.TemporaryDirectory() as name:
             effect = Path(name) / "rayliminal-pointer.so"
-            effect.write_bytes(b"RayLiminalPointerRevision=2\x00org.kde.kwin.EffectPluginFactory6.6.70\x03metadata")
+            effect.write_bytes(b"RayLiminalPointerRevision=3\x00org.kde.kwin.EffectPluginFactory6.6.70\x03metadata")
             self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.7").returncode, 1)
             self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.70").returncode, 0)
             effect.write_bytes(b"org.kde.kwin.EffectPluginFactory6.6.70\x03metadata")
@@ -70,12 +71,14 @@ class PointerAndShortcutTests(unittest.TestCase):
                              "an effect from an older RayLiminal needs an update")
 
     def test_the_effect_has_the_revision_that_setup_expects(self):
-        marker = "RayLiminalPointerRevision="
-        revisions = {(BRIDGE / name).read_text().split(marker)[1][0]
-                     for name in ("setup-linux.sh", "kwin_effect/spatial_pointer.cpp")}
-        self.assertEqual(len(revisions), 1)
+        setup = (BRIDGE / "setup-linux.sh").read_text()
+        effect = (BRIDGE / "kwin_effect/spatial_pointer.cpp").read_text()
+        revisions = {re.search(pattern, text)[1] for text, pattern in (
+            (setup, r"RayLiminalPointerRevision=(\d+)"), (setup, r"revision: (\d+)"),
+            (effect, r"RayLiminalPointerRevision=(\d+)"), (effect, r"int pointerRevision = (\d+);"))}
+        self.assertEqual(len(revisions), 1, revisions)
 
-    def test_pointer_update_waits_for_the_new_kwin_session(self):
+    def test_pointer_state_tells_an_update_from_a_pending_login(self):
         with tempfile.TemporaryDirectory() as name:
             folder = Path(name)
             plugin_directory = folder / "plugins"
@@ -87,28 +90,35 @@ class PointerAndShortcutTests(unittest.TestCase):
             commands = {
                 "kwin_wayland": 'echo "kwin 6.6.8"',
                 "qtpaths6": 'printf "%s\\n" "$TEST_PLUGIN_DIRECTORY"',
-                "gdbus": 'printf "%s" "Info\\\\nKWin version: $TEST_RUNNING_VERSION\\\\nQt version: 6.10\\\\n"',
+                "gdbus": r"""case "$*" in
+*isEffectLoaded*) printf '(%s,)\n' "$TEST_LOADED" ;;
+*Effects.supportInformation*) printf '%s\n' "('rayliminal-pointer:\n$TEST_REVISION',)" ;;
+*) printf '%s\n' "('Info\nKWin version: $TEST_RUNNING_VERSION\nQt version: 6.10\n',)" ;;
+esac""",
             }
             for executable, command in commands.items():
                 path = fake / executable
-                path.write_text(f"#!/bin/sh\n{command}\n")
+                path.write_text(f"#!/bin/bash\n{command}\n")
                 path.chmod(0o755)
 
-            def probe(running):
-                env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}",
+            def state(running, loaded="true", revision=r"revision: 3\n"):
+                env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", TEST_LOADED=loaded, TEST_REVISION=revision,
                            TEST_PLUGIN_DIRECTORY=str(plugin_directory), TEST_RUNNING_VERSION=running)
                 source = (BRIDGE / "setup-linux.sh").read_text()
-                result = subprocess.run(["bash", "-c", source, "rayliminal-setup", "--pointer-update"],
+                result = subprocess.run(["bash", "-s", "--", "--pointer-state"], input=source,
                                         env=env, capture_output=True, text=True, timeout=3, check=True)
                 return result.stdout.strip()
 
-            effect.write_bytes(b"RayLiminalPointerRevision=2\x00org.kde.kwin.EffectPluginFactory6.6.7\x00")
-            self.assertEqual(probe("6.6.7"), "")
-            self.assertEqual(probe("6.6.8"), "6.6.8")
-            effect.write_bytes(b"RayLiminalPointerRevision=2\x00org.kde.kwin.EffectPluginFactory6.6.8\x00")
-            self.assertEqual(probe("6.6.8"), "")
+            effect.write_bytes(b"RayLiminalPointerRevision=3\x00org.kde.kwin.EffectPluginFactory6.6.7\x00")
+            self.assertEqual(state("6.6.7"), "", "the new KWin is not running yet")
+            self.assertEqual(state("6.6.8", "false"), "update 6.6.8")
+            effect.write_bytes(b"RayLiminalPointerRevision=3\x00org.kde.kwin.EffectPluginFactory6.6.8\x00")
+            self.assertEqual(state("6.6.8"), "")
+            self.assertEqual(state("6.6.8", revision=""), "login drag", "KWin still runs the old code")
+            self.assertEqual(state("6.6.7", "false"), "login mouse", "KWin itself was updated")
+            self.assertEqual(state("6.6.8", "false"), "", "turned off in the KDE settings")
             effect.unlink()
-            self.assertEqual(probe("6.6.8"), "")
+            self.assertEqual(state("6.6.8"), "")
 
     def test_shortcut_is_not_added_beside_another_launcher(self):
         with tempfile.TemporaryDirectory() as name:

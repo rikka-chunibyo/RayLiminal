@@ -5,6 +5,7 @@ signal workspace_action(action: String, index: int)
 signal look_requested(angle: Vector2)
 signal open_app_requested(app: String, label: String)
 signal output_started
+signal setup_requested
 signal native_screen_mode_changed(id: int, resolution: Vector2i, portrait: bool)
 
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
@@ -14,13 +15,19 @@ const DEFAULT_SHORTCUTS := {"layout": KEY_F2, "recenter": KEY_F3, "maximize": KE
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 const SCREEN := "rayliminal:screen"
-const SETUP_WIDTH := 420
+const Shell = preload("res://ui/shell.gd")
+const Icons = preload("res://ui/icons.gd")
 var capture_size := Vector2i(1920, 1080)
 var capture_rate := DEFAULT_RATE
 var screen_sizes: Dictionary[int, Vector2i] = {}
 var vr_input := false
 var output_preferences := ConfigFile.new()
 var shortcuts: Dictionary = DEFAULT_SHORTCUTS.duplicate()
+
+# The main window places these on its pages. Without a setup there is no such page.
+var display_controls: VBoxContainer
+var setup_controls: VBoxContainer
+var stop_button: Button
 
 var workspace: Node3D
 var panel_ids: Array[int] = []
@@ -133,22 +140,6 @@ func panel_pixel(hit: Vector3, size: Vector2i) -> Vector2i:
 		clampi(int(hit.y * size.y), 0, size.y - 1))
 
 
-func build_setup_dialog(content: Control) -> AcceptDialog:
-	var dialog := AcceptDialog.new()
-	dialog.title = tr("Setup")
-	dialog.ok_button_text = tr("Done")
-	dialog.initial_position = Window.WINDOW_INITIAL_POSITION_CENTER_MAIN_WINDOW_SCREEN
-	content.custom_minimum_size.x = SETUP_WIDTH
-	for label: Label in content.find_children("*", "Label", true, false):
-		# A wrapping label without a width asks for one line per word, which makes the dialog very tall.
-		label.custom_minimum_size.x = SETUP_WIDTH
-	dialog.add_child(content)
-	add_child(dialog)
-	# A window grows with its contents but does not shrink by itself.
-	content.minimum_size_changed.connect(dialog.reset_size, CONNECT_DEFERRED)
-	return dialog
-
-
 func add_button(parent: Control, label: String, callback: Callable, enabled: bool = true) -> Button:
 	var button := Button.new()
 	button.text = label
@@ -158,58 +149,33 @@ func add_button(parent: Control, label: String, callback: Callable, enabled: boo
 	return button
 
 
-func build_display_menu(menu: ColorRect, screens: ItemList, present: Callable, stop: Callable) -> VBoxContainer:
-	var overlay := CanvasLayer.new()
-	overlay.layer = 3
-	add_child(overlay)
-	overlay.add_child(menu)
-	menu.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	menu.color = Color(0.02, 0.04, 0.08, 0.65)
-	menu.hide()
-
-	var scroll := ScrollContainer.new()
-	menu.add_child(scroll)
-	scroll.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.follow_focus = true
-	var center := CenterContainer.new()
-	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	scroll.add_child(center)
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size.x = 480
-	var style := StyleBoxFlat.new()
-	style.bg_color = Color("#192332")
-	style.set_corner_radius_all(12)
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		style.set_content_margin(side, 18)
-	panel.add_theme_stylebox_override("panel", style)
-	center.add_child(panel)
-
-	var contents := VBoxContainer.new()
-	contents.add_theme_constant_override("separation", 10)
-	panel.add_child(contents)
-	var title_row := HBoxContainer.new()
-	contents.add_child(title_row)
-	var title := Label.new()
-	title.text = "Displays"
-	title.add_theme_font_size_override("font_size", 22)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_row.add_child(title)
-	add_button(title_row, "Done", menu.hide)
-
-	contents.add_child(screens)
+## The list of displays with the buttons that start and stop the view.
+func build_display_controls(screens: ItemList, present: Callable, stop: Callable) -> VBoxContainer:
+	display_controls = VBoxContainer.new()
+	display_controls.add_theme_constant_override("separation", 12)
+	display_controls.add_child(screens)
 	screens.allow_reselect = true
+	screens.auto_height = true
+	screens.custom_minimum_size.y = 44
+	screens.fixed_icon_size = Vector2i(20, 20)
 	screens.item_activated.connect(func(_index: int) -> void: present.call())
-	var output := HBoxContainer.new()
-	contents.add_child(output)
-	add_button(output, "Present 3D scene", present)
-	add_button(output, "Stop output", stop)
-	return contents
+	var row := Shell.button_row(display_controls)
+	var start := add_button(row, "Present 3D scene", present)
+	start.theme_type_variation = &"PrimaryButton"
+	start.icon = Icons.get_icon("play")
+	stop_button = add_button(row, "Stop output", stop, false)
+	stop_button.icon = Icons.get_icon("stop")
+	return display_controls
 
 
-func open_menu() -> void:
+func add_screen_item(screens: ItemList, index: int, size: Vector2i, metadata: Variant) -> int:
+	var item := screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y], Icons.get_icon("monitor", 20))
+	screens.set_item_metadata(item, metadata)
+	return item
+
+
+## Called each time the setup page opens.
+func refresh_setup() -> void:
 	pass
 
 

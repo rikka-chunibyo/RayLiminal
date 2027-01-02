@@ -7,6 +7,15 @@ signal menu_closed
 enum Action { APP, LAYOUT, OPEN, CLOSE, RECENTER, TOOLS }
 const MENU_ROW := 36.0
 const Workspace = preload("res://spatial/spatial_workspace.gd")
+const Icons = preload("res://ui/icons.gd")
+# By the id of a menu entry. Entries without an icon keep their text in line with the others.
+const ENTRY_ICONS := {
+	"open_app": "apps", "switch_app": "switch", "resolution": "resolution", "restart_capture": "refresh",
+	"follow": "eye", "maximize": "maximize", "delete": "close", "keyboard": "keyboard", "workspace": "layers",
+	"window_tools": "tools", "profiles": "folder", "reset": "reset", "performance": "gauge", "pin": "pin",
+	"cancel": "close", "": "close", "capture_existing": "monitor", "stop_output": "stop", "size": "resolution",
+	"layout": "resolution", "rayliminal:desktop-window": "maximize", "rayliminal:desktop-monitor": "monitor",
+}
 const KEY_ROWS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
 const MINT := Color("#36ecc7")
 const INK := Color("#0d151e")
@@ -795,6 +804,7 @@ func _draw_dock(font: Font, left: float, width: float) -> void:
 	dock_actions.assign([Action.OPEN, Action.APP if arranging else Action.LAYOUT, Action.RECENTER, Action.TOOLS])
 	var captions := [tr(adapter.open_label()), tr("Layout mode" if arranging else "App mode"),
 		tr("Recenter"), tr("Window tools")]
+	var icon_names := ["screen_add" if adapter.adds_screens() else "apps", "move" if arranging else "pointer", "recenter", "tools"]
 	var cell := (width - 12.0) / dock_actions.size()
 	draw_style_box(surface_style, Rect2(left, size.y - 52.0, width, 46.0))
 	var chosen := [show_apps and (is_launching() or not layout_app.is_empty()), arranging,
@@ -805,8 +815,16 @@ func _draw_dock(font: Font, left: float, width: float) -> void:
 		if chosen[i] or (started and rect.has_point(cursor)):
 			draw_rect(rect.grow(-2.0), INK.lightened(0.2))
 		var color := MINT if chosen[i] or i == 0 else TEXT
-		draw_string(font, rect.position + Vector2(0, 24), captions[i],
-			HORIZONTAL_ALIGNMENT_CENTER, cell, clampi(int(cell / 6.5), 10, 16), color)
+		# Icon and text are centered together. A narrow toolbar keeps only the icons.
+		var font_size := clampi(int(cell / 8.0), 10, 16)
+		var text_width := font.get_string_size(captions[i], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x
+		if cell < 76.0 or text_width + 26.0 > cell - 8.0:
+			text_width = minf(text_width, cell - 34.0) if cell >= 76.0 else 0.0
+		var start := rect.get_center().x - (18.0 + (7.0 + text_width if text_width > 0.0 else 0.0)) / 2.0
+		Icons.draw(self, icon_names[i], Vector2(start + 9.0, rect.get_center().y), 18, color)
+		if text_width > 0.0:
+			draw_string(font, Vector2(start + 25.0, rect.position.y + 24), captions[i],
+				HORIZONTAL_ALIGNMENT_LEFT, text_width + 1.0, font_size, color)
 
 
 func _draw_menu(font: Font) -> void:
@@ -819,6 +837,8 @@ func _draw_menu(font: Font) -> void:
 	draw_style_box(surface_style, Rect2(left, top - header, width, count * MENU_ROW + header + 6.0))
 	draw_multiline_string(font, Vector2(left + 14.0, top - header + 7.0 + font.get_ascent(16)), title,
 		HORIZONTAL_ALIGNMENT_LEFT, width - 28, 16, -1, MINT)
+	# A question from the system lists windows, which have no icons.
+	var has_icons := window_choice.is_empty()
 	for i in range(count):
 		var row := Rect2(left + 6.0, top + i * MENU_ROW, width - 12.0, MENU_ROW)
 		app_rows.append(row)
@@ -827,8 +847,23 @@ func _draw_menu(font: Font) -> void:
 			draw_rect(row, INK.lightened(0.2))
 		var entry: Dictionary = entries[first_app + i]
 		var label: String = tr(entry["label"]) if entry.get("translate", false) else entry["label"]
-		draw_string(font, row.position + Vector2(8, 23), label,
-			HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 16, 16, TEXT)
+		var indent := 8.0
+		if has_icons:
+			var icon := _entry_icon(entry)
+			if not icon.is_empty():
+				Icons.draw(self, icon, row.position + Vector2(19, MENU_ROW / 2.0), 18, MINT if active else QUIET)
+			indent = 38.0
+		draw_string(font, row.position + Vector2(indent, 23), label,
+			HORIZONTAL_ALIGNMENT_LEFT, row.size.x - indent - 8, 16, TEXT)
+
+
+func _entry_icon(entry: Dictionary) -> String:
+	match entry["id"]:
+		"turn":
+			var index: int = adapter.panel_ids.find(tools_target)
+			return "landscape" if index >= 0 and adapter.workspace.is_portrait(index) else "portrait"
+		"spacing": return "spread" if entry["value"] > 0 else "narrow"
+	return ENTRY_ICONS.get(entry["id"], "")
 
 
 func _draw_launcher(font: Font) -> void:
@@ -870,13 +905,12 @@ func _draw_launcher(font: Font) -> void:
 		var label: String = entry["label"]
 		var label_width := width - 76
 		if can_pin or not layouts.is_empty():
-			var button := Rect2(row.end.x - 86, row.position.y + 5, 80, row.size.y - 10)
+			var button := Rect2(row.end.x - 56, row.position.y + 5, 50, row.size.y - 10)
 			app_option_buttons.append(button)
 			if button.has_point(cursor):
 				draw_rect(button, INK.lightened(0.28))
-			draw_string(font, button.position + Vector2(0, 24), tr("Settings"),
-				HORIZONTAL_ALIGNMENT_CENTER, button.size.x, 15, QUIET)
-			label_width -= 82
+			Icons.draw(self, "tools", button.get_center(), 20, MINT if button.has_point(cursor) else QUIET)
+			label_width -= 52
 		var detail := tr("Pinned") if entry["id"] in pinned else ""
 		if not layouts.is_empty():
 			var mode: int = adapter.app_layout(entry["id"])
@@ -964,19 +998,21 @@ func _draw_titles(font: Font) -> void:
 			"depth": depths[i]})
 		draw_set_transform_matrix(frame)
 		draw_rect(title, INK)
+		for part: Rect2 in [close, maximize, follow, turn]:
+			if started and part.has_area() and part.has_point(cursor * frame):
+				draw_rect(part, INK.lightened(0.25))
 		if adapter.panel_ids[i] == adapter.panel_index.call():
 			draw_line(title.position + Vector2(0, 24), title.end, MINT, 1.0)
 		draw_string(font, title.position + Vector2(7, 17), adapter.window_title.call(adapter.panel_ids[i]),
 			HORIZONTAL_ALIGNMENT_LEFT, follow.position.x - 10 - turn.size.x, 14, TEXT)
 		var following: bool = adapter.workspace.followed() == i
-		draw_circle(follow.get_center(), 6.0, MINT if following else TEXT, false, 1.5, true)
-		draw_circle(follow.get_center(), 3.0 if following else 1.5, MINT if following else TEXT, true, -1, true)
+		var icon_size := 13 if button_width < 25.0 else 15
+		Icons.draw(self, "eye", follow.get_center(), icon_size, MINT if following else TEXT)
 		if turn.has_area():
 			# The shape that the window gets.
-			var shape := Vector2(13, 8) if adapter.workspace.is_portrait(i) else Vector2(8, 13)
-			draw_rect(Rect2(turn.get_center() - shape / 2, shape), TEXT, false, 1.5)
-		draw_string(font, maximize.position + Vector2(6, 17), "□", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, MINT)
-		draw_string(font, close.position + Vector2(6, 17), "×", HORIZONTAL_ALIGNMENT_LEFT, -1, 15, TEXT)
+			Icons.draw(self, "landscape" if adapter.workspace.is_portrait(i) else "portrait", turn.get_center(), icon_size, TEXT)
+		Icons.draw(self, "maximize", maximize.get_center(), icon_size, TEXT)
+		Icons.draw(self, "close", close.get_center(), icon_size, TEXT)
 		draw_rect(resize, INK)
 		draw_line(resize.end - Vector2(13, 3), resize.end - Vector2(3, 13), MINT, 2)
 	draw_set_transform_matrix(Transform2D.IDENTITY)

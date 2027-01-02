@@ -14,11 +14,11 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-Choose a display and select **Present 3D scene**. Add a screen from the workspace toolbar, or open an app on Android. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window handles display selection, tracking, and language. On Linux and Android, turn on **Show preview** to see the same workspace without its toolbar. Drag the preview with a mouse or finger to pan both views while glasses tracking is off.
+Choose a display and select **Present 3D scene**. Add a screen from the workspace toolbar, or open an app on Android. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window has the display selection, tracking, and preview under **Workspace**, and resolution, shortcuts, and language under **Settings**. On Linux and Android, turn on **Show preview** to see the same workspace without its toolbar. Drag the preview with a mouse or finger to pan both views while glasses tracking is off.
 
 ## Android external display
 
-Connect the glasses or monitor and select it under **Displays**. Start Shizuku in ADB mode to open installed apps from the glasses toolbar. RayLiminal connects automatically once permission is granted. The phone asks for permission the first time you open the app launcher. The phone’s **Trackpad** opens fullscreen in portrait. **Rotate** switches between portrait and landscape. **App** and **Layout** switch between using and arranging windows. **Open app**, **Recenter**, and **Window tools** are also available from the phone. Closing a RayLiminal screen closes the Android tasks on that virtual display.
+Connect the glasses or monitor and select it under **Workspace → Choose display**. Start Shizuku in ADB mode to open installed apps from the glasses toolbar. RayLiminal connects automatically once permission is granted. The phone asks for permission the first time you open the app launcher. The phone’s **Trackpad** opens fullscreen in portrait. **Rotate** switches between portrait and landscape. **App** and **Layout** switch between using and arranging windows. **Open app**, **Recenter**, and **Window tools** are also available from the phone. Closing a RayLiminal screen closes the Android tasks on that virtual display.
 
 In the glasses launcher, use **Settings** next to an app to choose **Standard**, **Resizable window**, or **Compact phone layout**. RayLiminal remembers the choice for that app and applies it the next time it opens on a new screen. Compact uses a portrait display about 420 dp wide. On a screen where Android accepted resizable mode, use **Window tools → Open app on this screen** to launch another app alongside it. Additional apps share that virtual display for the current session.
 
@@ -30,7 +30,7 @@ External output starts a foreground service to retain the session. When Android 
 
 ## Linux screens
 
-Open **Setup → Install required components** and approve any system prompts. On KDE, **Setup → Create Shortcut** adds RayLiminal to the app launcher with its bundled icon, unless a launcher for it is already there. **Remove Shortcut** removes that entry. Then open **Displays**, select the glasses or external display, and click **Present 3D scene**.
+Open **Setup → Install required components** and approve any system prompts. On KDE, **Setup → Create Shortcut** adds RayLiminal to the app launcher with its bundled icon, unless a launcher for it is already there. **Remove Shortcut** removes that entry. Then open **Workspace**, select the glasses or external display, and click **Present 3D scene**.
 
 In the glasses toolbar, choose **Add screen**. It appears as an empty window that works like a monitor. Add as many as you need. **Remove screen** or the x in the title bar takes one away.
 
@@ -45,7 +45,7 @@ To change one screen, click it and open **Window tools → Screen resolution** i
 
 ### Plasma spatial pointer
 
-On Plasma Wayland, **Setup → Install required components** installs a matching bundled pointer effect or builds it against the locally installed KWin development packages. KWin requires a pointer plugin for its exact version. On startup after a KWin or RayLiminal update, RayLiminal offers to update an outdated pointer. KWin keeps running the old code if it was already loaded, so log out and back in when Setup asks for it. You can also rebuild from Setup. To build it manually:
+On Plasma Wayland, **Setup → Install required components** installs a matching bundled pointer effect or builds it against the locally installed KWin development packages. KWin requires a pointer plugin for its exact version. On startup after a KWin or RayLiminal update, RayLiminal offers to update an outdated pointer. KWin keeps running the old code if it was already loaded, so the main window asks you to log out and back in, and says what does not work before that. You can also rebuild from Setup. To build it manually:
 
 ```sh
 cmake -S linux_bridge/kwin_effect -B build/kwin-pointer
@@ -62,7 +62,7 @@ RayLiminal's launcher is **Open app** in the toolbar on Android, and in **Window
 
 - On Linux, move the mouse onto the glasses output. In **App** mode, clicks, scrolling, and typing go to the focused window. In **Layout** mode, left-drag moves a panel, right-drag rotates it, the wheel resizes it, and Shift + wheel adjusts distance. F2 switches modes and F3 recenters.
 - On Plasma, **Meta+Shift+G** switches keyboard and mouse between the glasses and the desktop. All windows stay open. A bar in the glasses view shows when they are on the desktop, and a click into that view also brings them back. If no screen is open, move the mouse out of the glasses screen yourself. You can change the key in System Settings → Keyboard → Shortcuts, under KWin. **Meta+Shift+Backspace** removes all screens and leaves the apps running.
-- On Linux, **Meta+Shift+X** closes the glasses view. Escape goes to the app on the screen. On Plasma you can change the shortcut in the same place as Meta+Shift+G. You can also close the view in the main window with **Displays → Stop output**.
+- On Linux, **Meta+Shift+X** closes the glasses view. Escape goes to the app on the screen. On Plasma you can change the shortcut in the same place as Meta+Shift+G. You can also close the view in the main window with **Workspace → Stop output**.
 - On Android, tap **Trackpad** on the phone after starting external output. Swipe to move the cursor and tap to click. Two-finger swipes scroll in App mode and pinches resize panels in Layout mode. Hold one finger to drag. In Layout mode, tap with two fingers to start rotating the selected panel, then tap again to release it. Use the trackpad’s text field or Back button as needed. Android and Shizuku permission prompts use the phone screen.
 
 Open **Window tools → Workspace → Show performance** on the spatial display or in VR. The overlay shows workspace render FPS, the configured capture target, and the rate of new frames RayLiminal receives for each screen. A still screen may report 0 FPS when the capture backend skips duplicate frames. Hide the overlay from the same menu.
@@ -71,7 +71,7 @@ Open **Window tools → Workspace → Show performance** on the spatial display 
 
 For virtual screens, open **Setup → Install virtual display driver** in RayLiminal’s Windows manager and approve the Windows administrator prompt. This downloads and checks a pinned signed [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) package. A new installation provisions four virtual outputs. RayLiminal temporarily activates a spare output for **Add screen** and disconnects that output when you remove its screen or exit. If you already have the driver installed, RayLiminal uses its existing configuration and can capture an unused active virtual display when no inactive one is available.
 
-Open **Displays**, select the physical display for the workspace, and click **Present 3D scene**, or enter VR. To use an existing monitor, choose **Window tools → Workspace → Capture existing display**. With no driver installed, **Add screen** opens the existing display list directly. All screens use your Windows desktop session, so you can move apps between them. Some apps require native desktop focus for shortcuts, title-bar movement, or raw input.
+Open **Workspace**, select the physical display for the workspace, and click **Present 3D scene**, or enter VR. To use an existing monitor, choose **Window tools → Workspace → Capture existing display**. With no driver installed, **Add screen** opens the existing display list directly. All screens use your Windows desktop session, so you can move apps between them. Some apps require native desktop focus for shortcuts, title-bar movement, or raw input.
 
 ## RayNeo GT / GT Max head tracking
 

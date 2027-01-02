@@ -123,19 +123,35 @@ kwin_pointer_path() {
     printf '%s/kwin/effects/plugins/rayliminal-pointer.so\n' "$plugin_dir"
 }
 
-kwin_pointer_update() {
-    local current plugin info
+running_kwin_version() {
+    gdbus call --session --timeout 2 --dest org.kde.KWin --object-path /KWin \
+        --method org.kde.KWin.supportInformation 2>/dev/null | sed -n 's/.*\\nKWin version: \([^\\]*\)\\n.*/\1/p'
+}
+
+# What the pointer still needs: "update VERSION", "login drag", "login mouse", or nothing.
+kwin_pointer_state() {
+    local current plugin running
     current="$(kwin_version)" || return 0
     plugin="$(kwin_pointer_path)" || return 0
     [[ -n "$current" && -f "$plugin" && -r "$plugin" ]] || return 0
-    pointer_matches "$plugin" "$current" && return 0
-    # A package update can finish while the previous compositor is still running.
-    info="$(gdbus call --session --timeout 2 --dest org.kde.KWin --object-path /KWin \
-        --method org.kde.KWin.supportInformation 2>/dev/null)" || return 0
-    local newline='\n'
-    if [[ "$info" == *"${newline}KWin version: ${current}${newline}"* ]]; then
-        printf '%s\n' "$current"
+    running="$(running_kwin_version)"
+    [[ -n "$running" ]] || return 0
+    if ! pointer_matches "$plugin" "$current"; then
+        # A package update can finish while the previous compositor is still running.
+        [[ "$running" != "$current" ]] || printf 'update %s\n' "$current"
+    elif [[ "$(pointer_loaded)" == '(true,)' ]]; then
+        pointer_is_current || echo 'login drag'
+    elif [[ "$running" != "$current" ]]; then
+        echo 'login mouse'
     fi
+}
+
+# KWin keeps the code of an effect it has loaded, even after the file is replaced.
+pointer_is_current() {
+    local info
+    info="$(gdbus call --session --timeout 2 --dest org.kde.KWin --object-path /Effects \
+        --method org.kde.kwin.Effects.supportInformation rayliminal-pointer 2>/dev/null)" || return 0
+    [[ "$info" == *'\nrevision: 3\n'* ]]
 }
 
 setup_kwin_pointer() {
@@ -153,9 +169,6 @@ setup_kwin_pointer() {
         load_kwin_pointer
         return
     fi
-    # KWin keeps the code of an effect it has loaded, even after the file is replaced.
-    local was_loaded
-    was_loaded="$(pointer_loaded)"
     version="$(cat -- "$bundle/kwin-version.txt" 2>/dev/null || true)"
     if [[ "$version" == "$current" ]] && pointer_matches "$bundle/rayliminal-pointer.so" "$current"; then
         as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin"
@@ -163,9 +176,6 @@ setup_kwin_pointer() {
         build_and_install_pointer "$current" "$plugin"
     fi
     load_kwin_pointer
-    if [[ "$was_loaded" == '(true,)' ]]; then
-        echo 'KDE spatial pointer updated. Log out and back in to start using it.'
-    fi
 }
 
 pointer_loaded() {
@@ -184,7 +194,7 @@ filename, version = sys.argv[1:]
 iid = b"org.kde.kwin.EffectPluginFactory" + version.encode("ascii")
 effect = Path(filename).read_bytes()
 # The same text is in spatial_pointer.cpp.
-current = b"RayLiminalPointerRevision=2\0" in effect
+current = b"RayLiminalPointerRevision=3\0" in effect
 sys.exit(0 if current and re.search(re.escape(iid) + rb"(?![.0-9A-Za-z_+-])", effect) else 1)
 PYTHON
 }
@@ -223,10 +233,18 @@ load_kwin_pointer() {
     gdbus call --session --dest org.kde.KWin --object-path /Effects \
         --method org.kde.kwin.Effects.loadEffect rayliminal-pointer >/dev/null
     if [[ "$(pointer_loaded)" != '(true,)' ]]; then
+        if [[ "$(running_kwin_version)" != "$(kwin_version)" ]]; then
+            echo 'KDE spatial pointer installed. Log out and back in to start using it.'
+            return
+        fi
         echo 'KWin could not load the installed RayLiminal pointer effect. Check the KDE session log.' >&2
         return 1
     fi
-    echo 'KDE spatial pointer installed and active.'
+    if pointer_is_current; then
+        echo 'KDE spatial pointer installed and active.'
+    else
+        echo 'KDE spatial pointer updated. Log out and back in to start using it.'
+    fi
 }
 
 desktop_shortcut() {
@@ -319,7 +337,7 @@ case "${1:-}" in
         fi
         exit ;;
     --check) check_dependencies; exit ;;
-    --pointer-update) kwin_pointer_update; exit ;;
+    --pointer-state) kwin_pointer_state; exit ;;
     --check-kwin-pointer) pointer_matches "${2:?Expected the effect file}" "${3:?Expected the KWin version}"; exit ;;
     --tracking) setup_tracking; exit ;;
     --kwin-pointer) setup_kwin_pointer "${2:?Expected the effect bundle directory}"; exit ;;

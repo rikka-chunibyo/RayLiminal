@@ -1,6 +1,7 @@
 extends "res://displays/display_panels.gd"
 
 signal tracking_setup_changed
+signal login_needed_changed
 
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
@@ -35,23 +36,26 @@ var physical_connectors: Dictionary = {}
 var connectors_stale := false
 var connector_failures := 0
 
-var menu := ColorRect.new()
 var status := Label.new()
-var setup_notice := VBoxContainer.new()
 var setup_status := Label.new()
 var setup_hint := Label.new()
 var install_setup: Button
 var shortcut_buttons: Array[Button] = []
-var setup_dialog: AcceptDialog
+var shortcut_hint := Shell.paragraph()
+var consent_hint := Shell.paragraph()
+# What does not work until the user has logged in again: "drag", "mouse" or nothing.
+var login_needed := ""
 var allow_tracking: Button
 var tracking_notice := ""
 var setup_option := ""
 var setup_pid := -1
 var setup_directory := ""
-var pointer_update_query: Thread
+var pointer_query: Thread
 var dependency_problem := ""
 var missing_dependencies := PackedStringArray()
 var screens := ItemList.new()
+var listed_topology: Array[Rect2i] = []
+var listed_connectors: Dictionary = {}
 var spatial_output := SpatialOutput.new()
 var instance_dir := ""
 var frames_dir := ""
@@ -79,7 +83,7 @@ var managed_desktop := (
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	super.setup(view, selected, apply, restore)
-	var contents := build_display_menu(menu, screens, _present, spatial_output.stop)
+	var contents := build_display_controls(screens, _present, spatial_output.stop)
 	spatial_output.stopped.connect(func() -> void: remember_output("linux", null))
 	spatial_output.input_wanted.connect(func() -> void: _switch_input(false))
 	spatial_output.title = "RayLiminal Spatial Output"
@@ -90,21 +94,10 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	spatial_output.controls.adapter = self
 	add_child(spatial_output)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.theme_type_variation = &"QuietLabel"
 	status.text = "Use Add screen on the glasses display."
 	contents.add_child(status)
-	for label in [setup_status, setup_hint]:
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		setup_notice.add_child(label)
-	var setup_actions := HBoxContainer.new()
-	setup_notice.add_child(setup_actions)
-	install_setup = add_button(setup_actions, "Install required components", _run_setup.bind(""))
-	if managed_desktop:
-		add_button(setup_actions, "Screen permissions", manage_screen_consent)
-		var shortcuts_row := HBoxContainer.new()
-		setup_notice.add_child(shortcuts_row)
-		shortcut_buttons.append(add_button(shortcuts_row, "Create Shortcut", _run_setup.bind("--create-shortcut")))
-		shortcut_buttons.append(add_button(shortcuts_row, "Remove Shortcut", _run_setup.bind("--remove-shortcut")))
-	add_button(setup_actions, "Check again", _check_dependencies)
+	_build_setup()
 	# The main window shows this button beside its tracking status.
 	allow_tracking = Button.new()
 	allow_tracking.text = "Allow glasses tracking"
@@ -114,38 +107,79 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	setup_timer.wait_time = 0.3
 	setup_timer.autostart = true
 	setup_timer.timeout.connect(_poll_setup)
-	setup_timer.timeout.connect(_poll_pointer_update)
+	setup_timer.timeout.connect(_poll_pointer_query)
 	setup_timer.timeout.connect(_restore_output)
 	setup_timer.timeout.connect(_poll_placement)
 	add_child(setup_timer)
-	setup_dialog = build_setup_dialog(setup_notice)
+	_list_screens()
 	set_process(false)
 	if managed_desktop and DisplayServer.get_name().to_lower() == "wayland":
-		pointer_update_query = Thread.new()
-		if pointer_update_query.start(_query_pointer_update.bind(FileAccess.get_file_as_string(SETUP_HELPER))) != OK:
-			pointer_update_query = null
+		_start_pointer_query()
 	elif not managed_desktop:
 		_refresh_apps()
 
 
-func _query_pointer_update(source: String) -> String:
+func _build_setup() -> void:
+	setup_controls = VBoxContainer.new()
+	setup_controls.add_theme_constant_override("separation", 14)
+	var parts := Shell.card(setup_controls, "Required components", "download")
+	parts.add_child(Shell.paragraph("RayLiminal uses a few system packages to show your screens in the glasses, and a KDE effect that moves the mouse between them." if managed_desktop
+		else "RayLiminal uses a few system packages to open apps in the glasses."))
+	setup_hint.theme_type_variation = &"QuietLabel"
+	for label in [setup_status, setup_hint]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		label.custom_minimum_size.x = 160
+		parts.add_child(label)
+	var row := Shell.button_row(parts)
+	install_setup = add_button(row, "Install required components", _run_setup.bind(""))
+	install_setup.icon = Icons.get_icon("download")
+	add_button(row, "Check again", _check_dependencies).icon = Icons.get_icon("refresh")
+	if not managed_desktop:
+		return
+	var consent := Shell.card(setup_controls, "Screen permissions", "shield")
+	consent.add_child(Shell.paragraph("KDE asks before RayLiminal may add a screen. You can allow this once for all screens."))
+	consent.add_child(consent_hint)
+	add_button(Shell.button_row(consent), "Change permissions…", manage_screen_consent)
+	var launcher := Shell.card(setup_controls, "App launcher", "apps")
+	launcher.add_child(Shell.paragraph("Open RayLiminal from the KDE app launcher."))
+	launcher.add_child(shortcut_hint)
+	row = Shell.button_row(launcher)
+	shortcut_buttons.append(add_button(row, "Create Shortcut", _run_setup.bind("--create-shortcut")))
+	shortcut_buttons.append(add_button(row, "Remove Shortcut", _run_setup.bind("--remove-shortcut")))
+	consent_hint.hide()
+	shortcut_hint.hide()
+
+
+func _start_pointer_query() -> void:
+	if pointer_query != null:
+		pointer_query.wait_to_finish()
+	pointer_query = Thread.new()
+	if pointer_query.start(_query_pointer_state.bind(FileAccess.get_file_as_string(SETUP_HELPER))) != OK:
+		pointer_query = null
+
+
+## "update VERSION" for an outdated pointer, "login drag" or "login mouse" for one that waits for a login.
+func _query_pointer_state(source: String) -> String:
 	if source.is_empty():
 		return ""
 	var output: Array = []
 	# Godot passes this through sh without escaping, so the script itself must not appear in it.
 	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
-	if OS.execute("bash", ["-c", "echo %s | base64 -d | bash -s -- --pointer-update" % encoded], output) != 0:
+	if OS.execute("bash", ["-c", "echo %s | base64 -d | bash -s -- --pointer-state" % encoded], output) != 0:
 		return ""
 	return "".join(output).strip_edges()
 
 
-func _poll_pointer_update() -> void:
-	if pointer_update_query == null or pointer_update_query.is_alive() or setup_pid > 0 or setup_dialog.visible:
+func _poll_pointer_query() -> void:
+	if pointer_query == null or pointer_query.is_alive() or setup_pid > 0:
 		return
-	var version: String = pointer_update_query.wait_to_finish()
-	pointer_update_query = null
-	if version.is_empty():
+	var state: String = pointer_query.wait_to_finish()
+	pointer_query = null
+	login_needed = state.trim_prefix("login ") if state.begins_with("login ") else ""
+	login_needed_changed.emit()
+	if not state.begins_with("update "):
 		return
+	var version := state.trim_prefix("update ")
 	var dialog := ConfirmationDialog.new()
 	dialog.title = tr("KDE pointer needs an update")
 	dialog.dialog_text = tr("The RayLiminal pointer needs an update for KWin %s. Install it now?") % version
@@ -155,7 +189,7 @@ func _poll_pointer_update() -> void:
 	dialog.cancel_button_text = tr("Later")
 	dialog.confirmed.connect(func() -> void:
 		dialog.queue_free()
-		open_setup()
+		setup_requested.emit()
 		_run_setup(POINTER_SETUP)
 	)
 	dialog.canceled.connect(dialog.queue_free)
@@ -163,34 +197,37 @@ func _poll_pointer_update() -> void:
 	dialog.popup_centered()
 
 
-func open_setup() -> void:
+## KDE asks for confirmation itself.
+func log_out() -> void:
+	OS.create_process("gdbus", ["call", "--session", "--dest", "org.kde.LogoutPrompt", "--object-path", "/LogoutPrompt",
+		"--method", "org.kde.LogoutPrompt.promptLogout"])
+
+
+func refresh_setup() -> void:
 	if setup_pid <= 0:
 		_check_dependencies()
-	setup_dialog.popup_centered()
 
 
-func open_menu() -> void:
+func _list_screens() -> void:
+	var chosen := screens.get_selected_items()
+	var previous: Variant = listed_topology[screens.get_item_metadata(chosen[0])] if not chosen.is_empty() else null
 	screens.clear()
-	_refresh_output_topology()
+	listed_topology = screen_topology.duplicate()
+	listed_connectors = physical_connectors.duplicate()
 	var control_screen := get_window().current_screen
 	var suggested := 0
+	var matching := -1
 	for index in range(screen_topology.size()):
 		if not _can_present(index):
 			continue
-		var size := screen_topology[index].size
-		var item := screens.item_count
-		screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y])
-		screens.set_item_metadata(item, index)
+		var item := add_screen_item(screens, index, screen_topology[index].size, index)
+		if screen_topology[index] == previous:
+			matching = item
 		if (spatial_output.visible and screen_topology[index] == presented_screen) or (
 				not spatial_output.visible and screens.get_item_metadata(suggested) == control_screen):
 			suggested = item
-	screens.custom_minimum_size.y = 8 + 28 * clampi(screens.item_count, 1, 4)
 	if screens.item_count > 0:
-		screens.select(suggested)
-	if setup_pid <= 0:
-		_check_dependencies()
-	menu.show()
-	screens.grab_focus()
+		screens.select(matching if matching >= 0 else suggested)
 
 
 func _check_dependencies() -> bool:
@@ -229,9 +266,11 @@ func _update_setup_notice() -> void:
 	var missing := not missing_dependencies.is_empty()
 
 	setup_status.text = ", ".join(missing_dependencies) if managed_desktop and missing else (
-		tr("App panel dependencies missing: %s") % ", ".join(missing_dependencies) if missing else tr(dependency_problem)
+		tr("App panel dependencies missing: %s") % ", ".join(missing_dependencies) if missing
+		else tr(dependency_problem) if not dependency_problem.is_empty() else tr("Required components are installed.")
 	)
 	install_setup.disabled = false
+	install_setup.theme_type_variation = &"PrimaryButton" if missing else &""
 	setup_hint.text = "Approve the system prompt to install the required Linux packages."
 	setup_hint.visible = missing
 
@@ -255,7 +294,7 @@ func _run_setup(option: String) -> void:
 		log_path, result_path, OS.get_executable_path().get_base_dir(),
 		"--gpu-capture" if managed_desktop and _gpu_capture_available() else "", OS.get_executable_path()]))
 	_update_setup_buttons()
-	setup_hint.show()
+	setup_hint.visible = not setup_option.ends_with("-shortcut")
 	if setup_pid <= 0:
 		_report_setup("Could not start Linux setup.")
 	elif setup_option == POINTER_SETUP:
@@ -301,6 +340,9 @@ func _report_setup(message: String) -> void:
 	if setup_option == TRACKING_SETUP:
 		tracking_notice = message
 		tracking_setup_changed.emit()
+	elif setup_option.ends_with("-shortcut"):
+		shortcut_hint.text = message
+		shortcut_hint.visible = not message.is_empty()
 	elif setup_option == POINTER_SETUP:
 		status.text = message
 		setup_hint.text = message
@@ -324,6 +366,8 @@ func _poll_setup() -> void:
 	_update_setup_buttons()
 	var result_path := setup_directory.path_join("result")
 	var succeeded := FileAccess.file_exists(result_path) and FileAccess.get_file_as_string(result_path).strip_edges() == "0"
+	if managed_desktop and setup_option in ["", POINTER_SETUP]:
+		_start_pointer_query()
 	if setup_option == TRACKING_SETUP:
 		_report_setup(TRACKING_READY if succeeded else _setup_result("Glasses tracking setup did not finish."))
 		return
@@ -334,19 +378,13 @@ func _poll_setup() -> void:
 		_report_setup(tr(_setup_result("Could not update the application shortcut.")))
 		return
 	_check_dependencies()
-	setup_hint.show()
-	_report_setup(tr("Required components are installed.") if succeeded else _setup_result("Linux setup did not finish."))
+	setup_hint.visible = not succeeded
+	_report_setup("" if succeeded else _setup_result("Linux setup did not finish."))
 
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED and is_node_ready() and install_setup != null:
 		_update_setup_notice()
-
-
-func _input(event: InputEvent) -> void:
-	if menu.visible and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		menu.hide()
-		get_viewport().set_input_as_handled()
 
 
 func _present() -> void:
@@ -357,9 +395,8 @@ func _present() -> void:
 	var original := screen_topology.duplicate()
 	_refresh_output_topology()
 	if original != screen_topology or not _can_present(target):
-		open_menu()
+		_list_screens()
 		return
-	menu.hide()
 	if _needs_kwin_placement() or target != get_window().current_screen:
 		remember_output("linux", {"size": screen_topology[target].size, "connector": _connector(target)})
 	else:
@@ -410,9 +447,12 @@ func _poll_placement() -> void:
 
 
 func _restore_output() -> void:
-	if DisplayServer.get_name() == "headless" or menu.visible:
+	if DisplayServer.get_name() == "headless":
 		return
-	if not _refresh_output_topology():
+	var connectors_known := _refresh_output_topology()
+	if listed_topology != screen_topology or listed_connectors != physical_connectors:
+		_list_screens()
+	if not connectors_known:
 		return
 	if spatial_output.visible:
 		var candidates := matching_outputs(screen_topology, physical_connectors, presented_connector,
@@ -586,8 +626,8 @@ func _finish_app_query() -> void:
 
 func _exit_tree() -> void:
 	_finish_app_query()
-	if pointer_update_query != null:
-		pointer_update_query.wait_to_finish()
+	if pointer_query != null:
+		pointer_query.wait_to_finish()
 
 
 func app_entries() -> Array:
@@ -633,18 +673,18 @@ func manage_screen_consent() -> void:
 		if enabled:
 			var result: Variant = _query_helper(FileAccess.get_file_as_string(WINDOW_HELPER), "--revoke-preauthorization")
 			if not result is Array or not result.is_empty():
-				setup_hint.show()
-				setup_hint.text = tr("KDE could not revoke RayLiminal's screen permissions.")
+				consent_hint.show()
+				consent_hint.text = tr("KDE could not revoke RayLiminal's screen permissions.")
 				dialog.queue_free()
 				return
 		output_preferences.set_value("linux", "preauthorize", not enabled)
 		output_preferences.save("user://display.cfg")
-		setup_hint.show()
-		setup_hint.text = tr("Prompt-free screens are disabled.") if enabled else tr("Prompt-free screens are enabled.")
+		consent_hint.show()
+		consent_hint.text = tr("Prompt-free screens are disabled.") if enabled else tr("Prompt-free screens are enabled.")
 		dialog.queue_free()
 	)
 	dialog.canceled.connect(dialog.queue_free)
-	setup_dialog.add_child(dialog)
+	add_child(dialog)
 	dialog.popup_centered()
 
 

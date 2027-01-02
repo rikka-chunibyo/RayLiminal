@@ -13,10 +13,18 @@ const DemoPanel = preload("res://spatial/demo_panel.gd")
 const RayNeoUsbPose = preload("res://tracking/rayneo_usb_pose.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
 const GlassesControls = preload("res://displays/glasses_controls.gd")
+const Shell = preload("res://ui/shell.gd")
+const Icons = preload("res://ui/icons.gd")
+const WINDOW_SIZE := Vector2i(940, 720)
+const MIN_WINDOW_SIZE := Vector2i(620, 420)
+const VR_HINT := "Use your workspace in an OpenXR headset."
+const LOGIN_LIMITS := {
+	"drag": "KDE is still running the old RayLiminal pointer. Until you log out, you cannot drag windows or files from one screen to another in the glasses. Everything else works.",
+	"mouse": "KDE was updated but is still running the old version. Until you log out, the mouse cannot reach your screens in the glasses.",
+}
 const LOCALES := ["", "en", "zh_CN"]
 var settings_path := "user://layout.cfg"
 var workspace_preview: WorkspacePreview
-var preview_height := 620
 var language_path := "user://language.cfg"
 
 var workspace := Workspace.new()
@@ -35,7 +43,7 @@ var restoring_id := -1
 var pending_share := -1
 var restore_deadline := 0
 var profile_dialog: ConfirmationDialog
-var shortcut_dialog: AcceptDialog
+var recording_shortcut := false
 var zoomed_id := -1
 var zoomed_layout := PackedFloat32Array()
 var zoomed_visibility: Array[bool] = []
@@ -44,13 +52,12 @@ var status := Label.new()
 var source_names: Array[String] = []
 var desktop_output: SpatialOutput
 var desktop_screens: ItemList
-var desktop_menu: ColorRect
 var windows_single_window: CheckButton
 var windows_output_key := ""
 var windows_topology: Array[Rect2i] = []
 var windows_output_area := Rect2i()
 var next_windows_poll := 0
-var settings_stack: VBoxContainer
+var shell := Shell.new()
 var windows_view: TextureRect
 var windows_manager_screen := -1
 var windows_controls: GlassesControls
@@ -83,30 +90,13 @@ func _ready() -> void:
 		window.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
 		if DisplayServer.get_name() != "headless" and window.mode == Window.MODE_WINDOWED:
 			var available := DisplayServer.screen_get_usable_rect(window.current_screen).size
-			window.size.x = mini(820, available.x) if available.x > 0 else 820
+			window.min_size = MIN_WINDOW_SIZE
+			window.size = WINDOW_SIZE.min(available) if available.x > 0 and available.y > 0 else WINDOW_SIZE
+	# Dialogs are separate windows and do not inherit the theme of this control.
 	theme = WorkspaceTheme.make()
-	var stack := VBoxContainer.new()
-	settings_stack = stack
-	stack.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	stack.add_theme_constant_override("separation", 0)
-	add_child(stack)
-
-	var header := _bar(stack)
-	var brand := HBoxContainer.new()
-	brand.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	brand.add_theme_constant_override("separation", 7)
-	header.add_child(brand)
-	var mark := TextureRect.new()
-	mark.texture = APP_ICON
-	mark.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	mark.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	mark.custom_minimum_size = Vector2(34, 34)
-	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	brand.add_child(mark)
-	var heading := Label.new()
-	heading.text = "RayLiminal"
-	heading.add_theme_font_size_override("font_size", 22)
-	brand.add_child(heading)
+	ThemeDB.get_default_theme().merge_with(theme)
+	add_child(shell)
+	shell.add_brand(APP_ICON)
 
 	scene.size = Vector2i(1280, 720)
 	# Only Android shows this image. Elsewhere the output window has its own camera.
@@ -130,148 +120,176 @@ func _ready() -> void:
 	displays.output_started.connect(_recenter)
 	displays.native_screen_mode_changed.connect(_save_native_screen_mode)
 	displays.window_title = _window_title
+	displays.setup_requested.connect(shell.open_page.bind("setup"))
 
-	if displays is LinuxDisplays or displays is AndroidDisplays:
-		_button(header, "Displays", displays.open_menu)
-	else:
-		desktop_output = SpatialOutput.new()
-		desktop_output.title = "RayLiminal Spatial Output"
-		desktop_output.visible = false
-		desktop_output.force_native = true
-		desktop_output.controls.adapter = displays
-		add_child(desktop_output)
-		if displays is WindowsDisplays:
-			desktop_output.always_on_top = true
-			desktop_output.shortcut_closes = true
-			displays.output = desktop_output
-			desktop_output.stopped.connect(func() -> void: windows_output_key = "")
-		desktop_menu = ColorRect.new()
-		desktop_screens = ItemList.new()
-		var contents := displays.build_display_menu(desktop_menu, desktop_screens, _present_desktop, _stop_desktop_output)
-		_button(header, "Displays", _open_desktop_menu)
-		if displays is WindowsDisplays:
-			windows_single_window = CheckButton.new()
-			windows_single_window.text = "Single-window output"
-			windows_single_window.button_pressed = displays.output_preferences.get_value("windows", "single_window", false)
-			contents.add_child(windows_single_window)
-			windows_single_window.toggled.connect(func(enabled: bool) -> void:
-				displays.output_preferences.set_value("windows", "single_window", enabled)
-				displays.output_preferences.save("user://display.cfg")
-			)
-			displays.prepare_setup()
-	if displays is AndroidDisplays:
-		header.add_child(displays.trackpad_button)
-
-	if displays is LinuxDisplays or displays is WindowsDisplays:
-		_button(header, "Setup", displays.open_setup)
-	var settings_row := _bar(stack)
-	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
-		_setup_capture(settings_row)
-	_button(settings_row, "Shortcuts", _open_shortcuts)
-
-	if OS.get_name() in ["Linux", "Android", "Windows"]:
-		driver_pose = RayNeoUsbPose.new()
-		driver_toggle = CheckButton.new()
-		driver_toggle.text = "Glasses tracking"
-		driver_toggle.toggled.connect(_set_driver_tracking)
-		settings_row.add_child(driver_toggle)
-	var language_label := Label.new()
-	language_label.text = "Language"
-	language_label.theme_type_variation = &"QuietLabel"
-	settings_row.add_child(language_label)
-	settings_row.add_child(language)
-
-	var session_row := _bar(stack)
-	status.theme_type_variation = &"QuietLabel"
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status.custom_minimum_size.x = 260
-	status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	session_row.add_child(status)
+	_build_workspace_page(shell.add_page("workspace", "Workspace", "layers"))
+	_build_settings_page(shell.add_page("settings", "Settings", "tools"), language_index)
+	if displays.setup_controls != null:
+		shell.add_page("setup", "Setup", "wrench").add_child(displays.setup_controls)
+		shell.page_opened.connect(func(id: String) -> void:
+			if id == "setup":
+				displays.refresh_setup()
+		)
 	if displays is LinuxDisplays:
-		session_row.add_child(displays.allow_tracking)
-		displays.tracking_setup_changed.connect(_update_status)
-	if OS.get_name() in ["Linux", "Windows"]:
-		vr = VrSession.new()
-		vr.adapter = displays
-		add_child(vr)
-		vr.changed.connect(_vr_changed)
-		vr.recentered.connect(func() -> void: workspace.keep_view = true)
-		vr_button.text = "Enter VR"
-		vr_button.pressed.connect(_toggle_vr)
-		header.add_child(vr_button)
-		vr_status.theme_type_variation = &"QuietLabel"
-		vr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		vr_status.custom_minimum_size.x = 260
-		vr_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		session_row.add_child(vr_status)
-		vr_status.hide()
-		if "--vr" in OS.get_cmdline_user_args() or "--vr" in OS.get_cmdline_args():
-			_start_vr_from_cli.call_deferred()
-	else:
-		vr_status.free()
-		vr_button.free()
-
-	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
-		_setup_preview(stack, settings_row)
+		displays.login_needed_changed.connect(_update_login_notice)
+		shell.notice_action.pressed.connect(displays.log_out)
+	shell.open_page("workspace")
 
 	save_timer.one_shot = true
 	save_timer.wait_time = 0.3
 	save_timer.timeout.connect(_save_layout)
 	add_child(save_timer)
 	_load_layout()
-	language.tooltip_text = "Language"
-	language.add_item("System language")
-	language.add_item("English")
-	language.add_item("简体中文")
-	language.select(language_index)
-	language.item_selected.connect(_change_language)
 	status.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	_update_status()
 	if testing:
 		_smoke_test.call_deferred()
 
 
-func _setup_preview(stack: VBoxContainer, settings_row: Container) -> void:
+func _build_workspace_page(page: VBoxContainer) -> void:
+	var display := Shell.card(page, "Display", "monitor")
+	if displays is AndroidDisplays:
+		display.add_child(Shell.paragraph("Show your workspace on the glasses or another external display."))
+		var row := Shell.button_row(display)
+		var choose := _button(row, "Choose display", displays.open_menu)
+		choose.theme_type_variation = &"PrimaryButton"
+		choose.icon = Icons.get_icon("monitor")
+		displays.trackpad_button.icon = Icons.get_icon("trackpad")
+		row.add_child(displays.trackpad_button)
+	else:
+		display.add_child(Shell.paragraph("Choose the glasses or another display to show your workspace on."))
+		if not displays is LinuxDisplays:
+			_build_desktop_output()
+		display.add_child(displays.display_controls)
+
+	var columns := GridContainer.new()
+	columns.add_theme_constant_override("h_separation", 14)
+	columns.add_theme_constant_override("v_separation", 14)
+	columns.resized.connect(func() -> void: columns.columns = mini(2, columns.get_child_count()) if columns.size.x >= 560 else 1)
+	page.add_child(columns)
+	status.theme_type_variation = &"QuietLabel"
+	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status.custom_minimum_size.x = 160
+	if OS.get_name() in ["Linux", "Android", "Windows"]:
+		var tracking := Shell.card(columns, "Glasses tracking", "glasses")
+		driver_pose = RayNeoUsbPose.new()
+		driver_toggle = CheckButton.new()
+		driver_toggle.tooltip_text = "Glasses tracking"
+		driver_toggle.toggled.connect(_set_driver_tracking)
+		Shell.row_of(tracking).add_child(driver_toggle)
+		tracking.add_child(status)
+		if displays is LinuxDisplays:
+			displays.allow_tracking.theme_type_variation = &"PrimaryButton"
+			displays.allow_tracking.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+			tracking.add_child(displays.allow_tracking)
+			displays.tracking_setup_changed.connect(_update_status)
+	else:
+		page.add_child(status)
+	if OS.get_name() in ["Linux", "Windows"]:
+		vr = VrSession.new()
+		vr.adapter = displays
+		add_child(vr)
+		vr.changed.connect(_vr_changed)
+		vr.recentered.connect(func() -> void: workspace.keep_view = true)
+		var headset := Shell.card(columns, "VR headset", "headset")
+		vr_status.theme_type_variation = &"QuietLabel"
+		vr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		vr_status.custom_minimum_size.x = 160
+		vr_status.text = VR_HINT
+		headset.add_child(vr_status)
+		vr_button.text = "Enter VR"
+		vr_button.pressed.connect(_toggle_vr)
+		Shell.button_row(headset).add_child(vr_button)
+		if "--vr" in OS.get_cmdline_user_args() or "--vr" in OS.get_cmdline_args():
+			_start_vr_from_cli.call_deferred()
+	else:
+		vr_status.free()
+		vr_button.free()
+	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
+		_setup_preview(page)
+
+
+func _build_desktop_output() -> void:
+	desktop_output = SpatialOutput.new()
+	desktop_output.title = "RayLiminal Spatial Output"
+	desktop_output.visible = false
+	desktop_output.force_native = true
+	desktop_output.controls.adapter = displays
+	add_child(desktop_output)
+	desktop_screens = ItemList.new()
+	var contents := displays.build_display_controls(desktop_screens, _present_desktop, _stop_desktop_output)
+	if displays is WindowsDisplays:
+		desktop_output.always_on_top = true
+		desktop_output.shortcut_closes = true
+		displays.output = desktop_output
+		desktop_output.stopped.connect(func() -> void: windows_output_key = "")
+		windows_single_window = CheckButton.new()
+		windows_single_window.text = "Single-window output"
+		windows_single_window.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		windows_single_window.button_pressed = displays.output_preferences.get_value("windows", "single_window", false)
+		contents.add_child(windows_single_window)
+		windows_single_window.toggled.connect(func(enabled: bool) -> void:
+			displays.output_preferences.set_value("windows", "single_window", enabled)
+			displays.output_preferences.save("user://display.cfg")
+		)
+		displays.prepare_setup()
+	_refresh_desktop_screens()
+
+
+func _build_settings_page(page: VBoxContainer, language_index: int) -> void:
+	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
+		_setup_capture(Shell.card(page, "New screens", "screen_add"))
+	_setup_shortcuts(Shell.card(page, "Workspace shortcuts", "keyboard"))
+	language.add_item("System language")
+	language.add_item("English")
+	language.add_item("简体中文")
+	language.select(language_index)
+	language.item_selected.connect(_change_language)
+	Shell.setting(Shell.card(page, "Interface", "globe"), "Language", "", language)
+
+
+## Setup replaced the pointer, but KWin keeps running the old one until the next login.
+func _update_login_notice() -> void:
+	if displays.login_needed.is_empty():
+		shell.hide_notice()
+		return
+	shell.show_notice("Log out and back in to finish setup", LOGIN_LIMITS[displays.login_needed], "Log out…", "logout")
+
+
+func _setup_preview(page: VBoxContainer) -> void:
+	var body := Shell.card(page, "Preview", "eye")
 	var toggle := CheckButton.new()
 	toggle.text = "Show preview"
 	toggle.button_pressed = displays.output_preferences.get_value("interface", "preview", false) == true
-	settings_row.add_child(toggle)
-	_set_preview(stack, toggle.button_pressed)
+	Shell.row_of(body).add_child(toggle)
+	_set_preview(body, toggle.button_pressed)
 	toggle.toggled.connect(func(enabled: bool) -> void:
 		displays.output_preferences.set_value("interface", "preview", enabled)
 		displays.output_preferences.save("user://display.cfg")
-		_set_preview(stack, enabled)
+		_set_preview(body, enabled)
+		if enabled:
+			# The picture gets its place in the next layout pass.
+			await get_tree().process_frame
+			shell.pages["workspace"].ensure_control_visible(workspace_preview)
 	)
 
 
-func _set_preview(stack: VBoxContainer, enabled: bool) -> void:
+func _set_preview(body: VBoxContainer, enabled: bool) -> void:
 	if enabled and workspace_preview == null:
 		workspace_preview = WorkspacePreview.new()
 		workspace_preview.can_pan = _preview_can_pan
 		workspace_preview.panned.connect(_rotate)
-		stack.add_child(workspace_preview)
+		workspace_preview.custom_minimum_size.y = 220
+		body.add_child(workspace_preview)
 		workspace_preview.setup(scene)
 	if workspace_preview != null:
 		workspace_preview.set_enabled(enabled)
-	_resize_preview_window.call_deferred(stack, enabled)
+	# The picture uses whatever height the page has left.
+	body.get_parent().size_flags_vertical = Control.SIZE_EXPAND_FILL if enabled else Control.SIZE_FILL
 
 
 func _preview_can_pan() -> bool:
 	return not _driver_tracking_enabled() and (vr == null or not vr.active)
-
-
-func _resize_preview_window(stack: VBoxContainer, enabled: bool) -> void:
-	var window := get_window()
-	if OS.get_name() not in ["Linux", "Windows"] or DisplayServer.get_name() == "headless" or window.mode != Window.MODE_WINDOWED:
-		return
-	var contents := ceili(stack.get_combined_minimum_size().y)
-	var size := window.size
-	if enabled:
-		size.y = maxi(preview_height, contents + 180)
-	else:
-		preview_height = maxi(preview_height, size.y)
-		size.y = maxi(220, contents)
-	window.size = size
 
 
 func _load_language() -> int:
@@ -300,35 +318,29 @@ func _apply_language(index: int) -> void:
 	TranslationServer.set_locale(code)
 
 
-func _open_shortcuts() -> void:
-	shortcut_dialog = AcceptDialog.new()
-	shortcut_dialog.title = tr("Workspace shortcuts")
-	shortcut_dialog.ok_button_text = tr("Done")
-	var content := VBoxContainer.new()
-	content.custom_minimum_size.x = 360
-	shortcut_dialog.add_child(content)
+func _setup_shortcuts(body: VBoxContainer) -> void:
 	var labels := {"layout": "Toggle layout mode", "recenter": "Recenter",
 		"maximize": "Maximize or restore", "open": displays.open_label()}
 	var bindings := {}
-	var hint := Label.new()
+	var hint := Shell.paragraph("Click a key to change it.")
+	body.add_child(hint)
+	var stop_recording := func(button: Button, message: String) -> void:
+		recording_shortcut = false
+		button.set_meta("recording", false)
+		hint.text = message
 	for action: String in labels:
-		var row := HBoxContainer.new()
-		content.add_child(row)
-		var label := Label.new()
-		label.text = tr(labels[action])
-		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(label)
 		var button := Button.new()
 		button.text = OS.get_keycode_string(displays.shortcuts[action])
-		row.add_child(button)
+		Shell.setting(body, labels[action], "", button)
 		bindings[action] = button
 		button.pressed.connect(func() -> void:
-			hint.text = tr("Press a shortcut")
+			hint.text = "Press a shortcut"
+			recording_shortcut = true
 			button.set_meta("recording", true)
 		)
 		button.focus_exited.connect(func() -> void:
-			button.set_meta("recording", false)
-			hint.text = ""
+			if button.get_meta("recording", false):
+				stop_recording.call(button, "Click a key to change it.")
 		)
 		button.gui_input.connect(func(event: InputEvent) -> void:
 			if not button.get_meta("recording", false) or not event is InputEventKey or not event.pressed or event.echo:
@@ -337,29 +349,21 @@ func _open_shortcuts() -> void:
 			if event.keycode in [KEY_SHIFT, KEY_CTRL, KEY_ALT, KEY_META, KEY_NONE]:
 				return
 			if event.keycode == KEY_ESCAPE:
-				button.set_meta("recording", false)
-				hint.text = ""
+				stop_recording.call(button, "Click a key to change it.")
 			elif displays.bind_shortcut(action, event.get_keycode_with_modifiers()):
-				button.set_meta("recording", false)
+				stop_recording.call(button, "Click a key to change it.")
 				button.text = OS.get_keycode_string(displays.shortcuts[action])
-				hint.text = ""
 			else:
-				hint.text = tr("That shortcut is already in use.")
+				hint.text = "That shortcut is already in use."
 		)
-	content.add_child(hint)
-	_button(content, "Reset shortcuts", func() -> void:
+	_button(Shell.button_row(body), "Reset shortcuts", func() -> void:
 		displays.reset_shortcuts()
 		for action: String in bindings:
 			bindings[action].text = OS.get_keycode_string(displays.shortcuts[action])
-		hint.text = ""
-	)
-	shortcut_dialog.confirmed.connect(shortcut_dialog.queue_free)
-	shortcut_dialog.canceled.connect(shortcut_dialog.queue_free)
-	add_child(shortcut_dialog)
-	shortcut_dialog.popup_centered()
+	).icon = Icons.get_icon("reset")
 
 
-func _setup_capture(row: Container) -> void:
+func _setup_capture(body: VBoxContainer) -> void:
 	var preferences := ConfigFile.new()
 	preferences.load("user://capture.cfg")
 	var resolution := OptionButton.new()
@@ -370,15 +374,11 @@ func _setup_capture(row: Container) -> void:
 	for fps: int in DisplayPanels.CAPTURE_RATES:
 		rate.add_item("%d FPS" % fps)
 	rate.select(DisplayPanels.CAPTURE_RATES.find(DisplayPanels.saved_rate(preferences)))
-	resolution.tooltip_text = tr("Default resolution for new screens")
-	rate.tooltip_text = "Capture frame rate for new windows"
-	row.add_child(resolution)
-	row.add_child(rate)
-	var note := Label.new()
-	note.text = displays.high_rate_note()
-	note.theme_type_variation = &"QuietLabel"
-	note.visible = displays.capture_rate > 60
-	row.add_child(note)
+	Shell.setting(body, "Resolution", "Default resolution for new screens", resolution)
+	Shell.setting(body, "Frame rate", "Capture frame rate for new windows", rate)
+	var note := Shell.paragraph(displays.high_rate_note())
+	note.visible = displays.capture_rate > 60 and not note.text.is_empty()
+	body.add_child(note)
 	displays.capture_size = DisplayPanels.CAPTURE_SIZES[resolution.selected]
 	displays.capture_rate = DisplayPanels.CAPTURE_RATES[rate.selected]
 	resolution.item_selected.connect(func(index: int) -> void:
@@ -388,7 +388,7 @@ func _setup_capture(row: Container) -> void:
 	)
 	rate.item_selected.connect(func(index: int) -> void:
 		displays.capture_rate = DisplayPanels.CAPTURE_RATES[index]
-		note.visible = displays.capture_rate > 60
+		note.visible = displays.capture_rate > 60 and not note.text.is_empty()
 		preferences.set_value("capture", "fps", displays.capture_rate)
 		preferences.save("user://capture.cfg")
 	)
@@ -519,35 +519,12 @@ func _add_panel(source: Dictionary = {}) -> void:
 	workspace.set_panel_texture(index, texture)
 
 
-func _bar(stack: VBoxContainer) -> HFlowContainer:
-	var frame := PanelContainer.new()
-	var chrome := WorkspaceTheme.control_box(WorkspaceTheme.CHROME)
-	chrome.set_corner_radius_all(0)
-	chrome.content_margin_left = 16
-	chrome.content_margin_right = 16
-	chrome.content_margin_top = 7
-	chrome.content_margin_bottom = 7
-	frame.add_theme_stylebox_override("panel", chrome)
-	stack.add_child(frame)
-	var row := HFlowContainer.new()
-	row.add_theme_constant_override("h_separation", 8)
-	row.add_theme_constant_override("v_separation", 6)
-	frame.add_child(row)
-	return row
-
-
 func _button(row: Container, caption: String, action: Callable) -> Button:
 	var button := Button.new()
 	button.text = caption
 	button.pressed.connect(action)
 	row.add_child(button)
 	return button
-
-
-func _open_desktop_menu() -> void:
-	_refresh_desktop_screens()
-	desktop_menu.show()
-	desktop_screens.grab_focus()
 
 
 func _selected_desktop_screen() -> Dictionary:
@@ -566,14 +543,11 @@ func _refresh_desktop_screens() -> void:
 		if index in excluded:
 			continue
 		var area := _desktop_screen_rect(index)
-		var item := desktop_screens.item_count
-		desktop_screens.add_item(tr("Display %d · %d × %d") % [index + 1, area.size.x, area.size.y])
-		desktop_screens.set_item_metadata(item, {"index": index, "area": area})
+		var item := displays.add_screen_item(desktop_screens, index, area.size, {"index": index, "area": area})
 		if desktop_screens.get_item_metadata(suggested).index == current:
 			suggested = item
 		if previous.get("area") == area:
 			matching = item
-	desktop_screens.custom_minimum_size.y = 8 + 28 * clampi(desktop_screens.item_count, 1, 4)
 	if desktop_screens.item_count > 0:
 		desktop_screens.select(matching if matching >= 0 else suggested)
 
@@ -588,7 +562,6 @@ func _present_desktop() -> void:
 	if original.is_empty() or _selected_desktop_screen() != original:
 		return
 	var target: int = original.index
-	desktop_menu.hide()
 	if displays is WindowsDisplays:
 		windows_output_key = displays.output_key(target)
 	_present_desktop_screen(target)
@@ -632,7 +605,7 @@ func _present_windows_in_main_window(target: int) -> void:
 		windows_view.add_child(windows_controls)
 		windows_view.resized.connect(_resize_windows_view)
 		window.focus_exited.connect(windows_controls.cancel_drag)
-	settings_stack.hide()
+	shell.hide()
 	if workspace_preview != null:
 		workspace_preview.set_enabled(false)
 	windows_view.show()
@@ -659,7 +632,7 @@ func _stop_desktop_output(forget := true) -> void:
 	windows_controls.cancel_drag()
 	windows_controls.close_menu()
 	windows_view.hide()
-	settings_stack.show()
+	shell.show()
 	if workspace_preview != null:
 		workspace_preview.set_enabled(displays.output_preferences.get_value("interface", "preview", false) == true)
 	scene.render_target_update_mode = SubViewport.UPDATE_DISABLED
@@ -702,9 +675,16 @@ func _process(delta: float) -> void:
 		_check_windows_output()
 	_check_pending_share()
 	_restore_next_app()
+	if displays.stop_button != null:
+		displays.stop_button.disabled = not _is_output_visible()
 	if _driver_tracking_enabled():
 		_poll_driver_pose()
 	workspace.update_follow(_view_basis(), delta)
+
+
+func _is_output_visible() -> bool:
+	var output: Window = desktop_output if desktop_output != null else displays.workspace_window()
+	return (is_instance_valid(output) and output.visible) or displays.is_output_active()
 
 
 func _view_basis() -> Basis:
@@ -810,10 +790,6 @@ func _rotate(degrees: Vector2) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if desktop_menu != null and desktop_menu.visible and event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
-		desktop_menu.hide()
-		get_viewport().set_input_as_handled()
-		return
 	if windows_view != null and windows_view.visible:
 		if desktop_output._is_close_shortcut(event):
 			_stop_desktop_output()
@@ -827,9 +803,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if is_instance_valid(vr) and vr.active and is_instance_valid(vr.controls):
 		var hovered := get_viewport().gui_get_hovered_control()
-		if (hovered is BaseButton or hovered is LineEdit
-				or (is_instance_valid(profile_dialog) and profile_dialog.visible)
-				or (is_instance_valid(shortcut_dialog) and shortcut_dialog.visible)):
+		if (hovered is BaseButton or hovered is LineEdit or hovered is ItemList or recording_shortcut
+				or (is_instance_valid(profile_dialog) and profile_dialog.visible)):
 			if event is InputEventMouseButton and not event.pressed:
 				vr.controls.cancel_input()
 			return
@@ -881,8 +856,7 @@ func _restart_for_vr() -> void:
 
 func _vr_changed(active: bool, message: String) -> void:
 	vr_button.text = "Exit VR" if active else "Enter VR"
-	vr_status.text = message
-	vr_status.visible = not message.is_empty()
+	vr_status.text = message if not message.is_empty() else VR_HINT
 
 
 func _recenter() -> void:
@@ -898,7 +872,7 @@ func _recenter() -> void:
 
 
 func _update_status() -> void:
-	var message := tr("Use the toolbar on the target display to manage your workspace.")
+	var message := tr("Turn your head to look around the workspace." if _driver_tracking_enabled() else "Connect the glasses over USB, then turn this on to look around by moving your head.")
 	if not driver_message.is_empty():
 		message = tr(driver_message)
 	if not driver_error.is_empty():
@@ -1022,8 +996,7 @@ func _load_layout() -> void:
 func _restore_next_app() -> void:
 	var pending := requested_screen_ids
 	if pending.is_empty():
-		var output := displays.workspace_window()
-		if not ((is_instance_valid(output) and output.visible) or (vr != null and vr.active) or displays.is_output_active()):
+		if not (_is_output_visible() or (vr != null and vr.active)):
 			return
 		pending = restore_ids
 	var now := Time.get_ticks_msec()

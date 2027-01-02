@@ -639,9 +639,6 @@ msgstr "增大面板间距"
 msgid "Decrease panel spacing"
 msgstr "减小面板间距"
 
-msgid "Use the toolbar on the target display to manage your workspace."
-msgstr "请使用目标显示器上的工具栏管理工作区。"
-
 msgid "Swipe to move · Tap to click · Hold to drag"
 msgstr "滑动以移动 · 轻触以点击 · 长按以拖动"
 
@@ -940,7 +937,7 @@ msgid "Single-window output"
 msgstr "单窗口输出"
 
 msgid "Setup"
-msgstr "设置"
+msgstr "安装"
 
 msgid "Install required components"
 msgstr "安装所需依赖"
@@ -955,10 +952,10 @@ msgid "The virtual display driver is required to add screens."
 msgstr "添加屏幕需要虚拟显示驱动。"
 
 msgid "Open Setup and install the required components first."
-msgstr "请先打开设置并安装所需依赖。"
+msgstr "请先打开「安装」并安装所需依赖。"
 
 msgid "Clicks cannot reach this screen yet. Open Setup in the main window and choose Install required components."
-msgstr "点击暂时无法传入此屏幕。请在主窗口打开设置并选择安装所需依赖。"
+msgstr "点击暂时无法传入此屏幕。请在主窗口打开「安装」并选择安装所需依赖。"
 
 
 msgid "Restart capture"
@@ -1008,3 +1005,108 @@ msgstr "以后"
 
 msgid "Capture %d FPS"
 msgstr "捕获 %d FPS"
+
+msgid "Display"
+msgstr "显示器"
+
+msgid "Choose the glasses or another display to show your workspace on."
+msgstr "选择眼镜或其他显示器来显示工作区。"
+
+msgid "Choose display"
+msgstr "选择显示器"
+
+msgid "Show your workspace on the glasses or another external display."
+msgstr "在眼镜或其他外接显示器上显示工作区。"
+
+msgid "Connect the glasses over USB, then turn this on to look around by moving your head."
+msgstr "用 USB 连接眼镜，然后打开此项，即可转动头部查看四周。"
+
+msgid "Turn your head to look around the workspace."
+msgstr "转动头部即可查看工作区。"
+
+msgid "VR headset"
+msgstr "VR 头显"
+
+msgid "Use your workspace in an OpenXR headset."
+msgstr "在 OpenXR 头显中使用工作区。"
+
+msgid "Preview"
+msgstr "预览"
+
+msgid "New screens"
+msgstr "新屏幕"
+
+msgid "Resolution"
+msgstr "分辨率"
+
+msgid "Frame rate"
+msgstr "帧率"
+
+msgid "Interface"
+msgstr "界面"
+
+msgid "Click a key to change it."
+msgstr "点击按键即可更改。"
+
+msgid "Required components"
+msgstr "所需组件"
+
+msgid "RayLiminal uses a few system packages to show your screens in the glasses, and a KDE effect that moves the mouse between them."
+msgstr "RayLiminal 需要几个系统软件包才能在眼镜中显示屏幕，还需要一个 KDE 特效让鼠标在屏幕之间移动。"
+
+msgid "RayLiminal uses a few system packages to open apps in the glasses."
+msgstr "RayLiminal 需要几个系统软件包才能在眼镜中打开应用。"
+
+msgid "Screen permissions"
+msgstr "屏幕权限"
+
+msgid "KDE asks before RayLiminal may add a screen. You can allow this once for all screens."
+msgstr "RayLiminal 添加屏幕前，KDE 会先询问。可在此一次允许所有屏幕。"
+
+msgid "Change permissions…"
+msgstr "更改权限…"
+
+msgid "App launcher"
+msgstr "应用启动器"
+
+msgid "Open RayLiminal from the KDE app launcher."
+msgstr "从 KDE 应用启动器打开 RayLiminal。"
+
+msgid "Virtual screens"
+msgstr "虚拟屏幕"
+
+msgid "Could not update the application shortcut."
+msgstr "无法更新启动项。"
+
+msgid "Allow"
+msgstr "允许"
+
+msgid "Revoke access"
+msgstr "撤销权限"
+
+msgid "Allow RayLiminal to add virtual screens without further KDE prompts? KDE grants its screen helpers permission to capture the desktop and send keyboard and mouse input. You can revoke access here."
+msgstr "允许 RayLiminal 添加虚拟屏幕而不再由 KDE 询问？KDE 会允许其屏幕程序捕获桌面并发送键盘和鼠标操作。可在此撤销权限。"
+
+msgid "Revoke RayLiminal's saved approval for prompt-free screens? KDE may ask again the next time you add a screen."
+msgstr "撤销 RayLiminal 已保存的屏幕权限？下次添加屏幕时，KDE 可能会再次询问。"
+
+msgid "Prompt-free screens are enabled."
+msgstr "添加屏幕时不再询问。"
+
+msgid "Prompt-free screens are disabled."
+msgstr "添加屏幕时会再次询问。"
+
+msgid "KDE could not revoke RayLiminal's screen permissions."
+msgstr "KDE 无法撤销 RayLiminal 的屏幕权限。"
+
+msgid "Log out and back in to finish setup"
+msgstr "请注销并重新登录以完成设置"
+
+msgid "Log out…"
+msgstr "注销…"
+
+msgid "KDE is still running the old RayLiminal pointer. Until you log out, you cannot drag windows or files from one screen to another in the glasses. Everything else works."
+msgstr "KDE 仍在使用旧版 RayLiminal 指针。注销之前，无法在眼镜中将窗口或文件从一个屏幕拖动到另一个屏幕。其他功能均可使用。"
+
+msgid "KDE was updated but is still running the old version. Until you log out, the mouse cannot reach your screens in the glasses."
+msgstr "KDE 已更新，但仍在使用旧版本。注销之前，鼠标无法移动到眼镜中的屏幕。"

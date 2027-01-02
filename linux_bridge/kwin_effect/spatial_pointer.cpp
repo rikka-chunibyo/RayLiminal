@@ -31,8 +31,9 @@ namespace {
 constexpr auto maxAgeMs = 700;
 constexpr auto activeMs = 16;
 constexpr auto idleMs = 250;
-// setup-linux.sh looks for this text in an installed effect. Raise both numbers when the effect changes.
-[[gnu::used]] const char revision[] = "RayLiminalPointerRevision=2";
+// setup-linux.sh looks for this text in an installed effect. Raise its numbers too when the effect changes.
+constexpr int pointerRevision = 3;
+[[gnu::used]] const char revision[] = "RayLiminalPointerRevision=3";
 constexpr auto sceneTitle = "RayLiminal Spatial Output";
 
 struct Panel
@@ -50,8 +51,12 @@ QPointF point(const QJsonArray &pair)
 class SpatialPointer final : public Effect, public InputEventFilter
 {
     Q_OBJECT
+    // KWin lists this in supportInformation, which tells setup-linux.sh what is really running.
+    Q_PROPERTY(int revision READ runningRevision CONSTANT)
 
 public:
+    int runningRevision() const { return pointerRevision; }
+
     SpatialPointer()
         // KWin's drag-and-drop filter consumes motion and the button release. Remap before it runs.
         : InputEventFilter(InputFilterOrder::ScreenEdge)

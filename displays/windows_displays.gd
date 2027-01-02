@@ -12,27 +12,24 @@ var driver_ready := false
 var install_pid := 0
 var install_result := ""
 var install_button: Button
-var setup_dialog: AcceptDialog
 var install_status: Label
 var leases: Dictionary[int, Dictionary] = {}
 var released: Array[Dictionary] = []
 
 
 func prepare_setup() -> void:
-	var row := VBoxContainer.new()
-	setup_dialog = build_setup_dialog(row)
+	setup_controls = VBoxContainer.new()
+	var body := Shell.card(setup_controls, "Virtual screens", "screen_add")
 	_refresh_driver()
-	install_button = add_button(row, "Install virtual display driver", _install_driver, not driver_ready)
 	install_status = Label.new()
 	install_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	install_status.custom_minimum_size.x = 240
 	install_status.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	install_status.text = tr("Virtual display driver installed." if driver_ready else "The virtual display driver is required to add screens.")
-	row.add_child(install_status)
-
-
-func open_setup() -> void:
-	setup_dialog.popup_centered()
+	body.add_child(install_status)
+	install_button = add_button(Shell.button_row(body), "Install virtual display driver", _install_driver, not driver_ready)
+	install_button.theme_type_variation = &"PrimaryButton"
+	install_button.icon = Icons.get_icon("download")
 
 
 func _refresh_driver() -> void:
