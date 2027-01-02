@@ -98,6 +98,9 @@ func update(frame: PackedByteArray) -> Variant:
 
 
 func _learn_bias(rate: Vector3, dt: float) -> void:
+	# An even turn looks like rest for a moment. Until the head has rested once, only follow slow movements.
+	if learned_for == 0.0 and rate.length() < LARGEST_BIAS:
+		bias = bias.lerp(rate, dt * 0.5)
 	if still_for == 0.0:
 		smooth_rate = rate
 		slow_rate = rate
@@ -107,12 +110,12 @@ func _learn_bias(rate: Vector3, dt: float) -> void:
 		still_for = 0.0
 		return
 	still_for += dt
-	if still_for < STILL_AFTER:
+	if still_for < (STILL_AFTER if learned_for > 0.0 else SETTLED_AFTER):
 		return
 	if slow_rate.distance_to(bias) < STILL_RATE and learned_for > 0.0:
 		learned_for += dt
 		bias = bias.lerp(slow_rate, 1.0 - exp(-dt / 4.0))
-	elif learned_for < SETTLED_AFTER or still_for > SURELY_STILL_AFTER:
+	elif learned_for == 0.0 or still_for > SURELY_STILL_AFTER:
 		learned_for = dt
 		bias = slow_rate
 
