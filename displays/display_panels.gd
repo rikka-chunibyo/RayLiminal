@@ -12,7 +12,7 @@ const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 
 const CAPTURE_RATES := [20, 30, 60, 120]
 const DEFAULT_RATE := 60
 const LEFTOVER_SECONDS := 86400
-const DEFAULT_SHORTCUTS := {"layout": KEY_F2, "recenter": KEY_F3, "maximize": KEY_F4, "open": KEY_F8}
+const DEFAULT_SHORTCUTS := {"layout": KEY_F2, "recenter": KEY_F3, "maximize": KEY_F4, "open": KEY_F8, "hide": KEY_F9}
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 const SCREEN := "rayliminal:screen"
@@ -24,6 +24,9 @@ var screen_sizes: Dictionary[int, Vector2i] = {}
 var vr_input := false
 var output_preferences := ConfigFile.new()
 var shortcuts: Dictionary = DEFAULT_SHORTCUTS.duplicate()
+# Nothing is drawn in the glasses, so that the user can see the room.
+var view_hidden := false
+var clock_enabled := false
 
 # The main window places these on its pages. Without a setup there is no such page.
 var display_controls: VBoxContainer
@@ -82,17 +85,28 @@ func pipewire_fps(_id: int) -> int:
 
 func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Callable) -> void:
 	output_preferences.load("user://display.cfg")
-	var saved_bindings := {}
-	for action: String in shortcuts:
-		var key: Variant = output_preferences.get_value("shortcuts", action, DEFAULT_SHORTCUTS[action])
-		if key is int and key > 0 and key not in saved_bindings.values():
-			saved_bindings[action] = key
-	if saved_bindings.size() == shortcuts.size():
-		shortcuts = saved_bindings
+	shortcuts = saved_shortcuts(output_preferences)
+	clock_enabled = output_preferences.get_value("interface", "clock", false) == true
 	preview = view
 	panel_index = selected
 	apply_frame = apply
 	restore_panel = restore
+
+
+static func saved_shortcuts(preferences: ConfigFile) -> Dictionary:
+	var bindings := {}
+	for action: String in DEFAULT_SHORTCUTS:
+		var key: Variant = preferences.get_value("shortcuts", action, 0)
+		if key is int and key > 0 and key not in bindings.values():
+			bindings[action] = key
+	# The user can have given the default key of a newer action to another one. It then gets the next free key.
+	for action: String in DEFAULT_SHORTCUTS:
+		if not bindings.has(action):
+			var key: int = DEFAULT_SHORTCUTS[action]
+			while key in bindings.values():
+				key = KEY_F1 + (key - KEY_F1 + 1) % 12
+			bindings[action] = key
+	return bindings
 
 
 static func saved_rate(preferences: ConfigFile) -> int:
@@ -173,6 +187,40 @@ func add_screen_item(screens: ItemList, index: int, size: Vector2i, metadata: Va
 	var item := screens.add_item(tr("Display %d · %d × %d") % [index + 1, size.x, size.y], Icons.get_icon("monitor", 20))
 	screens.set_item_metadata(item, metadata)
 	return item
+
+
+func set_view_hidden(hidden: bool) -> void:
+	view_hidden = hidden
+
+
+func set_clock_enabled(enabled: bool) -> void:
+	clock_enabled = enabled
+	output_preferences.set_value("interface", "clock", enabled)
+	output_preferences.save("user://display.cfg")
+
+
+## The charge in percent, or -1 where the system does not tell.
+static func battery_percent(folder := "/sys/class/power_supply") -> int:
+	if Engine.has_singleton("AndroidRuntime"):
+		var manager: Variant = Engine.get_singleton("AndroidRuntime").getApplicationContext().getSystemService("batterymanager")
+		# BATTERY_PROPERTY_CAPACITY
+		var charge: Variant = manager.getIntProperty(4) if manager != null else -1
+		return charge if charge is int and charge > 0 and charge <= 100 else -1
+	if not DirAccess.dir_exists_absolute(folder):
+		return -1
+	for name in DirAccess.get_directories_at(folder):
+		var supply := folder.path_join(name)
+		# A mouse or keyboard has its own battery, with the scope "Device".
+		if _first_line(supply.path_join("type")) == "Battery" and _first_line(supply.path_join("scope")) != "Device":
+			var charge := _first_line(supply.path_join("capacity"))
+			if charge.is_valid_int():
+				return charge.to_int()
+	return -1
+
+
+static func _first_line(path: String) -> String:
+	var file := FileAccess.open(path, FileAccess.READ) if FileAccess.file_exists(path) else null
+	return file.get_line().strip_edges() if file != null else ""
 
 
 ## Called each time the setup page opens.

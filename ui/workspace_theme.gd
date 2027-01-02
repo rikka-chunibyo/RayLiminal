@@ -47,6 +47,14 @@ static func make() -> Theme:
 			&"icon_normal_color", &"icon_hover_color", &"icon_focus_color", &"icon_pressed_color"]:
 		theme.set_color(color_name, &"PrimaryButton", ON_MINT)
 
+	theme.set_type_variation(&"SmallButton", &"Button")
+	theme.set_font_size(&"font_size", &"SmallButton", 13)
+	for state in states:
+		var box := control_box(states[state])
+		box.content_margin_top = 5
+		box.content_margin_bottom = 5
+		theme.set_stylebox(state, &"SmallButton", box)
+
 	theme.set_type_variation(&"NavButton", &"Button")
 	for state in [&"normal", &"hover", &"pressed", &"hover_pressed"]:
 		var box := control_box({&"normal": Color.TRANSPARENT, &"hover": Color("#172430")}.get(state, Color("#1a3338")))

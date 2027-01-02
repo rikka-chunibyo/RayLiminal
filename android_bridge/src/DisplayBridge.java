@@ -1044,7 +1044,7 @@ public final class DisplayBridge {
         private void drawLivePanels(Canvas canvas) {
             canvas.save();
             canvas.clipRect(destination);
-            canvas.drawColor(Color.rgb(7, 9, 13));
+            canvas.drawColor(Color.BLACK);
             for (int i = 0; i < panelIds.length; i++) {
                 int id = panelIds[i];
                 Slot slot = slots.get(id);

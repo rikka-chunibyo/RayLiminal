@@ -128,6 +128,8 @@ func _setup_trackpad() -> void:
 	_button(tools, "Recenter", func() -> void: output_controls.fire_action(4))
 	_button(tools, "Window tools", func() -> void: output_controls.fire_action(5))
 	_button(tools, "App Back", func() -> void:
+		if output_controls._show_again():
+			return
 		if output_controls.show_apps:
 			output_controls.close_menu()
 		else:
@@ -159,6 +161,8 @@ func _close_trackpad_window() -> void:
 
 
 func _send_trackpad_text(enter: bool) -> void:
+	if output_controls._show_again():
+		return
 	if output_controls.is_launching():
 		output_controls.activate()
 		return

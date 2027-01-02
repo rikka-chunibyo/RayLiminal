@@ -14,6 +14,7 @@ const ENTRY_ICONS := {
 	"follow": "eye", "maximize": "maximize", "delete": "close", "keyboard": "keyboard", "workspace": "layers",
 	"window_tools": "tools", "profiles": "folder", "reset": "reset", "performance": "gauge", "pin": "pin",
 	"cancel": "close", "": "close", "capture_existing": "monitor", "stop_output": "stop", "size": "resolution",
+	"hide": "eye_off", "clock": "clock",
 	"layout": "resolution", "rayliminal:desktop-window": "maximize", "rayliminal:desktop-monitor": "monitor",
 }
 const KEY_ROWS := ["1234567890", "QWERTYUIOP", "ASDFGHJKL", "ZXCVBNM"]
@@ -21,6 +22,7 @@ const MINT := Color("#36ecc7")
 const INK := Color("#0d151e")
 const TEXT := Color("#e8edf2")
 const QUIET := Color("#9fb0c0")
+const AMBER := Color("#ffc46b")
 const APP_ROW := 48.0
 const SEARCH_ROW := 52.0
 var adapter: Node
@@ -67,6 +69,11 @@ var notice := ""
 var notice_until := 0
 var away := ""
 var last_status := ""
+var blank := false
+var mouse_inside := false
+var mouse_hidden := false
+var clock_minute := -1
+var battery := -1
 
 
 func _ready() -> void:
@@ -82,7 +89,19 @@ func _ready() -> void:
 func _process(_delta: float) -> void:
 	if not visible or not is_instance_valid(adapter):
 		return
+	if blank != adapter.view_hidden:
+		blank = adapter.view_hidden
+		cancel_drag()
+		_update_mouse()
+		queue_redraw()
+	if blank:
+		# News waits until it can be seen.
+		return
 	_follow_view()
+	if adapter.clock_enabled and clock_minute != _minute():
+		clock_minute = _minute()
+		battery = adapter.battery_percent()
+		queue_redraw()
 	if adapter.sample_performance():
 		queue_redraw()
 	var latest: String = adapter.output_status()
@@ -101,6 +120,9 @@ func _process(_delta: float) -> void:
 ## Say that keyboard and mouse are somewhere else, or nothing if they are here.
 func set_away(text: String) -> void:
 	away = text
+	if text.is_empty():
+		# They would be in a view that shows nothing.
+		_show_again()
 	queue_redraw()
 
 
@@ -115,6 +137,29 @@ func _notification(what: int) -> void:
 		if show_apps:
 			close_menu()
 		queue_redraw()
+	elif what in [NOTIFICATION_WM_MOUSE_ENTER, NOTIFICATION_WM_MOUSE_EXIT]:
+		mouse_inside = what == NOTIFICATION_WM_MOUSE_ENTER
+		_update_mouse()
+
+
+## The system draws the mouse over a real window. It must stay visible in the main window.
+func _update_mouse() -> void:
+	var hide_mouse := blank and mouse_inside and get_viewport() is Window and is_visible_in_tree()
+	if hide_mouse != mouse_hidden:
+		mouse_hidden = hide_mouse
+		Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if hide_mouse else Input.MOUSE_MODE_VISIBLE
+
+
+static func _minute() -> int:
+	return int(Time.get_unix_time_from_system() / 60.0)
+
+
+## While everything is hidden, a click or key only brings it back.
+func _show_again() -> bool:
+	if not adapter.view_hidden:
+		return false
+	adapter.workspace_action.emit("hide", -1)
+	return true
 
 
 func _follow_view() -> void:
@@ -190,7 +235,13 @@ func handle_event(event: InputEvent) -> bool:
 		return true
 	if event is InputEventKey and event.pressed:
 		var binding: int = event.get_keycode_with_modifiers()
-		if not event.echo and binding == adapter.shortcuts["layout"]:
+		if adapter.view_hidden:
+			# Nothing typed may reach an app that the user cannot see.
+			if not event.echo and (binding == adapter.shortcuts["hide"] or event.keycode == KEY_ESCAPE):
+				_show_again()
+		elif not event.echo and binding == adapter.shortcuts["hide"]:
+			adapter.workspace_action.emit("hide", -1)
+		elif not event.echo and binding == adapter.shortcuts["layout"]:
 			toggle_mode()
 		elif not event.echo and binding == adapter.shortcuts["recenter"]:
 			fire_action(4)
@@ -232,7 +283,7 @@ func click(button: int, pressed: bool) -> void:
 			captured_id = -1
 			chrome_drag = ""
 		return
-	if dragging != 0 or button not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]:
+	if dragging != 0 or button not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE] or _show_again():
 		return
 	var action := _button_at()
 	if button == MOUSE_BUTTON_LEFT and action >= 0:
@@ -392,6 +443,10 @@ func activate(index := -1) -> void:
 			"performance":
 				adapter.set_performance_enabled(not adapter.performance_enabled)
 				queue_redraw()
+			"clock":
+				adapter.set_clock_enabled(not adapter.clock_enabled)
+				clock_minute = -1
+				queue_redraw()
 			"window_tools": _open_window_tools(panel)
 			"keyboard": keyboard_visible = not keyboard_visible
 			"resolution": _open_resolution(panel)
@@ -462,6 +517,8 @@ func _highlight(index: int) -> void:
 
 
 func scroll(steps: int, depth := false, mouse_wheel := false) -> void:
+	if adapter.view_hidden:
+		return
 	if show_apps:
 		first_app = clampi(first_app - steps, 0, maxi(0, entries.size() - _rows()))
 		highlighted = clampi(highlighted, first_app, first_app + _rows() - 1)
@@ -493,6 +550,8 @@ func toggle_mode() -> void:
 
 
 func fire_action(index: int) -> void:
+	if _show_again():
+		return
 	var id: int = adapter.panel_index.call()
 	var selected: int = adapter.panel_ids.find(id)
 	match index:
@@ -548,6 +607,9 @@ func _open_window_tools(id: int) -> void:
 		entries.append({"id": "delete", "label": tr(adapter.close_label(id))})
 	if vr_controls:
 		entries.append({"id": "keyboard", "label": tr("Keyboard")})
+	else:
+		# The name of the key tells how to come back.
+		entries.append({"id": "hide", "label": "%s (%s)" % [tr("Hide everything"), OS.get_keycode_string(adapter.shortcuts["hide"])]})
 	entries.append({"id": "workspace", "label": tr("Workspace")})
 	queue_redraw()
 
@@ -562,6 +624,7 @@ func _open_workspace_tools(id: int) -> void:
 		{"id": "spacing", "label": tr("Decrease window spacing"), "value": -1},
 		{"id": "reset", "label": tr("Reset layout")},
 		{"id": "performance", "label": tr("Hide performance" if adapter.performance_enabled else "Show performance")},
+		{"id": "clock", "label": tr("Hide clock" if adapter.clock_enabled else "Show clock")},
 	]
 	entries.append_array(adapter.share_entries())
 	queue_redraw()
@@ -699,7 +762,7 @@ func _draw() -> void:
 	app_option_buttons.clear()
 	title_bars.clear()
 	keyboard_keys.clear()
-	if size.x < 24 or size.y < 52 or not is_instance_valid(adapter):
+	if size.x < 24 or size.y < 52 or not is_instance_valid(adapter) or adapter.view_hidden:
 		return
 	var font := get_theme_default_font()
 	_draw_titles(font)
@@ -708,6 +771,8 @@ func _draw() -> void:
 	var width := minf(600.0, size.x - 12.0)
 	var left := (size.x - width) / 2.0
 	_draw_dock(font, left, width)
+	if adapter.clock_enabled:
+		_draw_clock(font, left + width + 8.0)
 	if is_launching():
 		_draw_launcher(font)
 	elif show_apps:
@@ -796,6 +861,25 @@ func _draw_dock(font: Font, left: float, width: float) -> void:
 		if text_width > 0.0:
 			draw_string(font, Vector2(start + 25.0, rect.position.y + 24), captions[i],
 				HORIZONTAL_ALIGNMENT_LEFT, text_width + 1.0, font_size, color)
+
+
+func _draw_clock(font: Font, left: float) -> void:
+	var text := Time.get_time_string_from_system().left(5)
+	var charge := "%d%%" % battery
+	var time_width := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+	var width := time_width + 24.0
+	if battery >= 0:
+		width += font.get_string_size(charge, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 38.0
+	var box := Rect2(left, size.y - 52.0, width, 46.0)
+	if box.end.x > size.x:
+		return
+	draw_style_box(surface_style, box)
+	draw_string(font, Vector2(left + 12.0, size.y - 23.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, QUIET)
+	if battery >= 0:
+		var color := AMBER if battery <= 15 else QUIET
+		Icons.draw(self, "battery", Vector2(left + time_width + 35.0, size.y - 29.0), 18, color)
+		draw_rect(Rect2(left + time_width + 29.5, size.y - 31.0, 8.5 * minf(battery, 100) / 100.0, 4.0), color)
+		draw_string(font, Vector2(left + time_width + 50.0, size.y - 23.0), charge, HORIZONTAL_ALIGNMENT_LEFT, -1, 16, color)
 
 
 func _draw_menu(font: Font) -> void:

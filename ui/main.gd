@@ -52,7 +52,8 @@ var zoomed_id := -1
 var zoomed_layout := PackedFloat32Array()
 # Where the user looked when they maximized it.
 var zoomed_view := Vector2.ZERO
-var zoomed_visibility: Array[bool] = []
+var checklist: VBoxContainer
+var shown_checks: Array[Array] = []
 var language := OptionButton.new()
 var status := Label.new()
 var source_names: Array[String] = []
@@ -92,8 +93,8 @@ func _ready() -> void:
 	if testing:
 		settings_path = "user://smoke-layout-%d.cfg" % Time.get_ticks_usec()
 	var language_index := _load_language()
-	if OS.get_name() == "Linux" and not testing and DisplayServer.get_name() != "headless":
-		instance = SingleInstance.new(OS.get_environment("XDG_RUNTIME_DIR"))
+	if OS.get_name() in ["Linux", "Windows"] and not testing and DisplayServer.get_name() != "headless":
+		instance = SingleInstance.new(OS.get_environment("XDG_RUNTIME_DIR") if OS.get_name() == "Linux" else OS.get_user_data_dir())
 		if not instance.claim():
 			_refuse_second_instance()
 			return
@@ -145,6 +146,11 @@ func _ready() -> void:
 		)
 	if displays is LinuxDisplays:
 		displays.login_needed_changed.connect(_update_login_notice)
+		displays.screens_removed.connect(func() -> void:
+			# Nor open the saved ones that are still waiting.
+			restore_ids.clear()
+			requested_screen_ids.clear()
+		)
 		shell.notice_action.pressed.connect(displays.log_out)
 	shell.open_page("settings" if updates.result.visible else "workspace")
 
@@ -182,6 +188,14 @@ func _refuse_second_instance() -> void:
 
 
 func _build_workspace_page(page: VBoxContainer) -> void:
+	checklist = Shell.card(page, "Before you put the glasses on", "glasses")
+	checklist.add_theme_constant_override("separation", 6)
+	checklist.get_parent().hide()
+	var check_timer := Timer.new()
+	check_timer.wait_time = 0.5
+	check_timer.autostart = true
+	check_timer.timeout.connect(_update_checklist)
+	add_child(check_timer)
 	var display := Shell.card(page, "Display", "monitor")
 	if displays is AndroidDisplays:
 		display.add_child(Shell.paragraph("Show your workspace on the glasses or another external display."))
@@ -245,6 +259,80 @@ func _build_workspace_page(page: VBoxContainer) -> void:
 		vr_button.free()
 	if displays is LinuxDisplays or displays is AndroidDisplays or displays is WindowsDisplays:
 		_setup_preview(page)
+
+
+func _has_glasses_display() -> bool:
+	if displays is AndroidDisplays:
+		return displays.java != null and not displays.java.externalDisplays().is_empty()
+	var list: ItemList = desktop_screens if desktop_screens != null else displays.screens
+	return list.item_count > 1
+
+
+## Saved screens count too. They open together with the view.
+func _has_usable_panel() -> bool:
+	return panel_ids.any(func(id: int) -> bool:
+		return id in restore_ids or id in requested_screen_ids or not displays.has_launch_failed(id))
+
+
+## What the user needs before the glasses are of use, as the arguments of Shell.check.
+func _checks() -> Array[Array]:
+	var android := displays is AndroidDisplays
+	var presenting := _is_output_visible()
+	var connected := presenting or _has_glasses_display()
+	var checks: Array[Array] = []
+	if connected:
+		checks.append([true, "Glasses or another display connected"])
+	else:
+		checks.append([false, "Connect the glasses", "Plug them in over USB-C." if android
+			else "Plug them in over USB-C and extend the desktop to them. A mirrored picture does not work."])
+
+	if driver_toggle != null:
+		if driver_live:
+			checks.append([true, "Tracking is live"])
+		elif not _driver_tracking_enabled() and driver_error.is_empty():
+			checks.append([true, "Tracking is off, so the view stays still", "", "Turn on", driver_toggle.set_pressed.bind(true)])
+		elif displays is LinuxDisplays and displays.allow_tracking.visible:
+			checks.append([false, "Tracking is not live yet", status.text, "Allow glasses tracking",
+				displays._run_setup.bind(LinuxDisplays.TRACKING_SETUP)])
+		elif not _driver_tracking_enabled():
+			checks.append([false, "Tracking is not live yet", status.text, "Turn on", driver_toggle.set_pressed.bind(true)])
+		else:
+			checks.append([false, "Tracking is not live yet", status.text])
+
+	if displays.view_hidden:
+		checks.append([false, "Everything in the glasses is hidden", "", "Show again", _set_view_hidden.bind(false)])
+	elif presenting:
+		checks.append([true, "The workspace is on the display"])
+	elif android:
+		checks.append([false, "Show the workspace", "", "Choose display", displays.open_menu])
+	else:
+		checks.append([false, "Show the workspace", "", "Present 3D scene",
+			Callable() if not connected else displays._present if displays is LinuxDisplays else _present_desktop])
+
+	if _has_usable_panel():
+		checks.append([true, "App ready" if android else "Screen ready"])
+	elif android:
+		checks.append([false, "Open an app", "Choose Open app in the toolbar in the glasses."])
+	elif displays is WindowsDisplays and not displays.driver_ready:
+		checks.append([false, "Add a screen", "The virtual display driver is required to add screens.", "Open Setup", shell.open_page.bind("setup")])
+	elif displays is LinuxDisplays and not (displays.missing_dependencies.is_empty() and displays.dependency_problem.is_empty()):
+		checks.append([false, "Add a screen", "Open Setup and install the required components first.", "Open Setup", shell.open_page.bind("setup")])
+	else:
+		checks.append([false, "Add a screen", "", displays.open_label(), _launch_window.bind(displays.SCREEN, "")])
+	return checks
+
+
+func _update_checklist() -> void:
+	var checks := _checks()
+	if checks == shown_checks:
+		# Only now, so that the list does not flash up while a remembered view starts. A headset needs none of it.
+		checklist.get_parent().visible = not checks.all(func(line: Array) -> bool: return line[0]) and (vr == null or not vr.active)
+		return
+	shown_checks = checks
+	for line in checklist.get_children().slice(1):
+		line.free()
+	for line in checks:
+		Shell.check.callv([checklist] + line)
 
 
 func _build_desktop_output() -> void:
@@ -369,10 +457,14 @@ func _apply_language(index: int) -> void:
 
 func _setup_shortcuts(body: VBoxContainer) -> void:
 	var labels := {"layout": "Toggle layout mode", "recenter": "Recenter",
-		"maximize": "Maximize or restore", "open": displays.open_label()}
+		"maximize": "Maximize or restore", "open": displays.open_label(), "hide": "Hide everything"}
 	var bindings := {}
 	var hint := Shell.paragraph("Click a key to change it.")
 	body.add_child(hint)
+	if displays is WindowsDisplays:
+		body.add_child(Shell.paragraph("While the workspace is on the glasses, these also work in other apps: Ctrl+Alt+Shift+R recenters, M maximizes, F follows your head, and H hides everything."))
+	elif displays is LinuxDisplays and displays.managed_desktop:
+		body.add_child(Shell.paragraph("While the workspace is on the glasses, these also work in other apps: Meta+Shift+C recenters, M maximizes, F follows your head, and H hides everything. You can change them in the KDE System Settings."))
 	var stop_recording := func(button: Button, message: String) -> void:
 		recording_shortcut = false
 		button.set_meta("recording", false)
@@ -503,6 +595,9 @@ func _panel_id(index: int) -> int:
 
 
 func _workspace_action(action: String, index: int) -> void:
+	if displays.view_hidden and action in ["select", "maximize", "follow"]:
+		# Plasma and global shortcuts still send these, but all must come back as it was.
+		return
 	match action:
 		"select":
 			# The other windows are hidden while one is maximized. Bring them back first.
@@ -513,6 +608,7 @@ func _workspace_action(action: String, index: int) -> void:
 		"edit": save_timer.start()
 		"recenter": _recenter()
 		"stop_output": _stop_desktop_output()
+		"hide": _set_view_hidden(not displays.view_hidden)
 		"maximize": _toggle_zoom(index)
 		"follow": _toggle_follow(index)
 		"turn": _turn_window(index)
@@ -520,6 +616,25 @@ func _workspace_action(action: String, index: int) -> void:
 		"profiles": _open_profiles()
 		"reset": _reset_layout()
 		"spacing": _set_spacing(clampf(spacing + index, 42, 67))
+
+
+## Only the glasses can show the room. A headset would just go dark.
+func _set_view_hidden(hidden: bool) -> void:
+	hidden = hidden and _is_output_visible() and (vr == null or not vr.active)
+	if hidden == displays.view_hidden:
+		return
+	displays.set_view_hidden(hidden)
+	_update_visibility()
+	if is_instance_valid(profile_dialog):
+		profile_dialog.visible = not hidden
+	if hidden and displays is WindowsDisplays:
+		# An app on a virtual screen can have the keyboard.
+		displays.output.grab_focus()
+
+
+func _update_visibility() -> void:
+	for index in range(panel_ids.size()):
+		workspace.panels[index].visible = not displays.view_hidden and zoomed_id in [-1, panel_ids[index]]
 
 
 func _delete_panel(index: int) -> void:
@@ -552,6 +667,7 @@ func _delete_panel(index: int) -> void:
 
 
 func _add_panel(source: Dictionary = {}) -> void:
+	_set_view_hidden(false)
 	var index := workspace.panels.size()
 	workspace.add_panel()
 	panel_ids.append(next_id)
@@ -737,6 +853,8 @@ func _process(delta: float) -> void:
 		_check_windows_output()
 	_check_pending_share()
 	_restore_next_app()
+	if displays.view_hidden and not _is_output_visible():
+		_set_view_hidden(false)
 	if displays.stop_button != null:
 		displays.stop_button.disabled = not _is_output_visible()
 	if _driver_tracking_enabled():
@@ -923,6 +1041,8 @@ func _restart_for_vr() -> void:
 func _vr_changed(active: bool, message: String) -> void:
 	vr_button.text = "Exit VR" if active else "Enter VR"
 	vr_status.text = message if not message.is_empty() else VR_HINT
+	if active:
+		_set_view_hidden(false)
 
 
 func _recenter() -> void:
@@ -1101,9 +1221,7 @@ func _toggle_zoom(index: int) -> void:
 	zoomed_id = id
 	zoomed_layout = workspace.layouts[index].duplicate()
 	zoomed_view = workspace.view_angles(_view_basis())
-	for i in range(panel_ids.size()):
-		zoomed_visibility.append(workspace.panels[i].visible)
-		workspace.panels[i].visible = i == index
+	_update_visibility()
 	workspace.set_layout(index, _zoom_layout(index))
 
 
@@ -1124,15 +1242,16 @@ func _restore_zoom() -> void:
 	var index := panel_ids.find(zoomed_id)
 	if index >= 0:
 		workspace.set_layout(index, zoomed_layout)
-	for i in range(mini(zoomed_visibility.size(), workspace.panels.size())):
-		workspace.panels[i].visible = zoomed_visibility[i]
-	zoomed_visibility.clear()
 	zoomed_id = -1
+	_update_visibility()
 
 
 func _open_profiles() -> void:
 	if is_instance_valid(profile_dialog) and profile_dialog.visible:
-		return
+		if profile_dialog.get_parent() == _dialog_host():
+			return
+		# The output was closed with the dialog, which nobody can see there.
+		profile_dialog.queue_free()
 	const FOLDER := "user://workspaces"
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(FOLDER)) != OK:
 		return
@@ -1294,6 +1413,8 @@ func _smoke_test() -> void:
 	save_timer.stop()
 	var rendered := true
 	if DisplayServer.get_name() != "headless":
+		# The demo pictures are black until the second frame, like the background.
+		await RenderingServer.frame_post_draw
 		await RenderingServer.frame_post_draw
 		var frame := scene.get_texture().get_image()
 		var pixel := frame.get_pixel(frame.get_width() / 2, frame.get_height() / 2)

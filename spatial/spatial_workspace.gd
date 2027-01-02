@@ -50,6 +50,10 @@ var latest_pose := Quaternion.IDENTITY
 func _ready() -> void:
 	camera.cull_mask &= ~(1 << 19)
 	camera.current = true
+	# The glasses show black as see-through. Any other color, however dark, would lie over the room.
+	camera.environment = Environment.new()
+	camera.environment.background_mode = Environment.BG_COLOR
+	camera.environment.background_color = Color.BLACK
 	add_child(camera)
 	fit_view(camera)
 	get_viewport().size_changed.connect(fit_view.bind(camera))
@@ -66,6 +70,7 @@ static func copy_view(source: Camera3D, target: Camera3D) -> void:
 	target.cull_mask = source.cull_mask
 	target.near = source.near
 	target.far = source.far
+	target.environment = source.environment
 	fit_view(target)
 
 

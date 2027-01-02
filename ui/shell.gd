@@ -221,6 +221,32 @@ static func setting(body: VBoxContainer, title: String, detail: String, control:
 	row.add_child(control)
 
 
+## A line of a checklist. The button, if there is one, does what is still missing. Without an action it has to wait.
+static func check(body: VBoxContainer, done: bool, text: String, hint := "", caption := "", action := Callable()) -> void:
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	body.add_child(row)
+	row.add_child(picture("check" if done else "open", 18, WorkspaceTheme.MINT if done else WorkspaceTheme.AMBER))
+	var words := VBoxContainer.new()
+	words.add_theme_constant_override("separation", 0)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(words)
+	words.add_child(paragraph(text, &"QuietLabel" if done else &"Label"))
+	if not hint.is_empty():
+		words.add_child(paragraph(hint))
+	if caption.is_empty():
+		return
+	var button := Button.new()
+	button.text = caption
+	button.theme_type_variation = &"SmallButton"
+	button.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	button.disabled = not action.is_valid()
+	if not button.disabled:
+		button.pressed.connect(action)
+	row.add_child(button)
+
+
 static func button_row(body: Container) -> HFlowContainer:
 	var row := HFlowContainer.new()
 	row.add_theme_constant_override("h_separation", 8)

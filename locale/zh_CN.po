@@ -1035,3 +1035,78 @@ msgstr "无法解压更新。请检查可用磁盘空间。"
 
 msgid "The desktop ended the sharing request."
 msgstr "桌面结束了共享请求。"
+
+msgid "Before you put the glasses on"
+msgstr "使用眼镜前的准备"
+
+msgid "Glasses or another display connected"
+msgstr "已连接眼镜或其他显示器"
+
+msgid "Connect the glasses"
+msgstr "连接眼镜"
+
+msgid "Plug them in over USB-C."
+msgstr "请使用 USB-C 连接。"
+
+msgid "Plug them in over USB-C and extend the desktop to them. A mirrored picture does not work."
+msgstr "请使用 USB-C 连接，并在系统显示设置中将眼镜设为独立的屏幕。镜像画面无法使用。"
+
+msgid "Tracking is live"
+msgstr "追踪正常"
+
+msgid "Tracking is off, so the view stays still"
+msgstr "追踪已关闭，画面不会随头部转动"
+
+msgid "Turn on"
+msgstr "开启"
+
+msgid "Tracking is not live yet"
+msgstr "追踪未就绪"
+
+msgid "Everything in the glasses is hidden"
+msgstr "眼镜画面已暂时关闭"
+
+msgid "Show again"
+msgstr "重新显示"
+
+msgid "The workspace is on the display"
+msgstr "工作区已显示"
+
+msgid "Show the workspace"
+msgstr "显示工作区"
+
+msgid "App ready"
+msgstr "应用已就绪"
+
+msgid "Screen ready"
+msgstr "屏幕已就绪"
+
+msgid "Open an app"
+msgstr "打开一个应用"
+
+msgid "Choose Open app in the toolbar in the glasses."
+msgstr "请在眼镜中的工具栏选择「打开应用」。"
+
+msgid "Add a screen"
+msgstr "添加一个屏幕"
+
+msgid "Open Setup"
+msgstr "打开「安装」"
+
+msgid "Hide everything"
+msgstr "暂时关闭画面"
+
+msgid "Show clock"
+msgstr "显示时间"
+
+msgid "Hide clock"
+msgstr "关闭时间显示"
+
+msgid "Another program already uses %s."
+msgstr "其他程序已在使用 %s。"
+
+msgid "While the workspace is on the glasses, these also work in other apps: Ctrl+Alt+Shift+R recenters, M maximizes, F follows your head, and H hides everything."
+msgstr "工作区显示在眼镜上时，在其他应用中可用：Ctrl+Alt+Shift+R 重新居中，M 最大化，F 跟随头部，H 暂时关闭画面。"
+
+msgid "While the workspace is on the glasses, these also work in other apps: Meta+Shift+C recenters, M maximizes, F follows your head, and H hides everything. You can change them in the KDE System Settings."
+msgstr "工作区显示在眼镜上时，在其他应用中可用：Meta+Shift+C 重新居中，M 最大化，F 跟随头部，H 暂时关闭画面。可在 KDE 系统设置中更改。"
