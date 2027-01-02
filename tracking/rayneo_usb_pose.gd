@@ -48,12 +48,12 @@ func start() -> Error:
 		if source.is_empty():
 			_show_status("Linux USB tracking helper unavailable.")
 			return ERR_FILE_NOT_FOUND
-		if OS.execute("python3", PackedStringArray(["-c", "import sys; sys.exit(sys.version_info < (3, 8))"])) != 0:
+		if OS.execute("python3", PackedStringArray(["-I", "-c", "import sys; sys.exit(sys.version_info < (3, 8))"])) != 0:
 			_show_status("Python 3.8 or newer is required for Linux USB tracking.")
 			return ERR_UNAVAILABLE
 		helper = "python3"
 		var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
-		args = PackedStringArray(["-c", "import base64; exec(base64.b64decode('%s'))" % encoded])
+		args = PackedStringArray(["-I", "-c", "import base64; exec(base64.b64decode('%s'))" % encoded])
 	else:
 		helper = OS.get_executable_path().get_base_dir().path_join("rayliminal-tracking.exe")
 		if not FileAccess.file_exists(helper):
@@ -123,7 +123,7 @@ func poll() -> Variant:
 				last_pose_ms = now
 				stage = 3
 				var model := "GT Max" if imu.board == Imu.GT_MAX else "GT"
-				_show_status("RayNeo %s tracking live · R to recenter", [model])
+				_show_status("RayNeo %s tracking live", [model])
 	if stage in [1, 2] and now >= deadline:
 		# Glasses that are still starting can miss the first request.
 		_send(0 if stage == 1 else 1)

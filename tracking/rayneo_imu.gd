@@ -5,6 +5,15 @@ const GT := 0x40
 const GT_MAX := 0x41
 const SAMPLE := 0x65
 const RESPONSE := 0xc8
+# The gyroscope reports a small turn even at rest. Learn it only while the head is still, because a slow
+# turn looks the same for a moment, and the view would slide back. In radians per second, and seconds.
+const LARGEST_BIAS := 0.18
+const STILL_RATE := 0.026
+const STILL_AFTER := 0.5
+# The head could already be turning at the start, so the first value counts only after this much rest.
+const SETTLED_AFTER := 3.0
+# A turn is never this even for so long. Then an earlier value was wrong.
+const SURELY_STILL_AFTER := 10.0
 
 var board := 0
 var buffer := PackedByteArray()
@@ -12,6 +21,10 @@ var orientation := Quaternion.IDENTITY
 var last_tick := -1
 var leveled := false
 var bias := Vector3.ZERO
+var learned_for := 0.0
+var still_for := 0.0
+var smooth_rate := Vector3.ZERO
+var slow_rate := Vector3.ZERO
 
 
 func reset() -> void:
@@ -25,6 +38,8 @@ func reset_motion() -> void:
 	last_tick = -1
 	leveled = false
 	bias = Vector3.ZERO
+	learned_for = 0.0
+	still_for = 0.0
 
 
 func append(bytes: PackedByteArray) -> void:
@@ -70,8 +85,7 @@ func update(frame: PackedByteArray) -> Variant:
 		if not leveled:
 			orientation = Quaternion(measured_up, Vector3.UP)
 			leveled = true
-		if rate.length() < 0.18:
-			bias = bias.lerp(rate, dt * 0.5)
+		_learn_bias(rate, dt)
 		var predicted_up := orientation.inverse() * Vector3.UP
 		rate += measured_up.cross(predicted_up) * 1.5
 	if not leveled:
@@ -81,6 +95,26 @@ func update(frame: PackedByteArray) -> Variant:
 	if speed > 0.00001 and dt > 0.0:
 		orientation = (orientation * Quaternion(rate / speed, speed * dt)).normalized()
 	return orientation
+
+
+func _learn_bias(rate: Vector3, dt: float) -> void:
+	if still_for == 0.0:
+		smooth_rate = rate
+		slow_rate = rate
+	smooth_rate = smooth_rate.lerp(rate, 1.0 - exp(-dt / 0.05))
+	slow_rate = slow_rate.lerp(rate, 1.0 - exp(-dt / 0.5))
+	if smooth_rate.distance_to(slow_rate) > STILL_RATE or slow_rate.length() > LARGEST_BIAS:
+		still_for = 0.0
+		return
+	still_for += dt
+	if still_for < STILL_AFTER:
+		return
+	if slow_rate.distance_to(bias) < STILL_RATE and learned_for > 0.0:
+		learned_for += dt
+		bias = bias.lerp(slow_rate, 1.0 - exp(-dt / 4.0))
+	elif learned_for < SETTLED_AFTER or still_for > SURELY_STILL_AFTER:
+		learned_for = dt
+		bias = slow_rate
 
 
 func axes(raw: Vector3) -> Vector3:

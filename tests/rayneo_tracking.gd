@@ -29,7 +29,7 @@ func _initialize() -> void:
 
 
 func run() -> void:
-	var success := check_parser() and check_session() and check_motion()
+	var success := check_parser() and check_session() and check_motion() and check_slow_turn()
 	if success and "--loopback" in OS.get_cmdline_user_args():
 		success = await check_desktop_bridge()
 	print("RayNeo tracking tests: ", "passed" if success else "failed")
@@ -97,6 +97,22 @@ func check_motion() -> bool:
 	if imu.update(sample(10000, gravity, Vector3(NAN, 0, 0))) != null:
 		return false
 	return imu.update(sample(20000, gravity, yaw)).angle_to(pose) < 0.001
+
+
+## A slow turn must stay, although the sensor reports a small turn of its own.
+func check_slow_turn() -> bool:
+	for rate: float in [4.0, 8.0]:
+		var imu := Imu.new()
+		imu.board = Imu.GT_MAX
+		var heading: Array[float] = []
+		for index in range(1300):
+			var turning := index >= 500 and index < 800
+			var pose: Quaternion = imu.update(sample(index * 100, Vector3(0, 9.81, 0), Vector3(0, 1.5 + (rate if turning else 0.0), 0)))
+			if index in [499, 799, 1299]:
+				heading.append(rad_to_deg(pose.get_euler().y))
+		if absf(heading[1] - heading[0] - rate * 3.0) > 0.5 or absf(heading[2] - heading[1]) > 0.5:
+			return false
+	return true
 
 
 func check_desktop_bridge() -> bool:

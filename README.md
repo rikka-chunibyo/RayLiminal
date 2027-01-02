@@ -75,7 +75,7 @@ Open **Workspace**, select the physical display for the workspace, and click **P
 
 ## RayNeo GT / GT Max head tracking
 
-Linux, Android, and Windows read raw IMU reports directly over USB and use RayLiminal's shared tracking code. Plug in the glasses over USB-C, close other glasses-control apps, and enable **Glasses tracking**. When the status shows a live pose, face forward and click **Recenter** or press R. The preview and external 3D output use the same orientation. The view holds the last pose if tracking stops and recenters when valid data resumes.
+Linux, Android, and Windows read raw IMU reports directly over USB and use RayLiminal's shared tracking code. Plug in the glasses over USB-C, close other glasses-control apps, and enable **Glasses tracking**. When the status shows a live pose, face forward and click **Recenter** or press F3. The preview and external 3D output use the same orientation. The view holds the last pose if tracking stops and recenters when valid data resumes.
 
 ### USB access
 
