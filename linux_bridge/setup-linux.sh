@@ -102,7 +102,8 @@ setup_tracking() {
         has_python || { echo 'Python 3.8 or newer is required for USB tracking.' >&2; return 1; }
     fi
     # One root command, so the password prompt appears once. It gets the text and not the file, which could change meanwhile.
-    as_root sh -c 'printf "%s\n" "$1" | install -D -m 0644 -- /dev/stdin /etc/udev/rules.d/70-rayliminal.rules &&
+    as_root sh -c 'set -e; f=/etc/udev/rules.d/70-rayliminal.rules; mkdir -p "${f%/*}"
+        printf "%s\n" "$1" >"$f.new"; chmod 644 "$f.new"; mv -f "$f.new" "$f"
         udevadm control --reload-rules' rayliminal-setup "$(<"$rule")"
     echo 'RayLiminal USB permissions installed. Unplug the glasses and reconnect them.'
 }

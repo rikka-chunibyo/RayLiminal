@@ -40,7 +40,7 @@ class TrackingSetupTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         rule = (BRIDGE / "70-rayliminal.rules").read_text().splitlines()
         self.assertEqual(commands[-len(rule):], rule, "not a path, because that file could still change")
-        self.assertEqual(sum("install -D" in line for line in commands), 1)
+        self.assertEqual(sum("mv -f" in line for line in commands), 1)
         self.assertTrue(any("udevadm control --reload-rules" in line for line in commands))
         self.assertIn("reconnect", result.stdout)
 
