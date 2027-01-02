@@ -29,6 +29,8 @@ var placement_pid := 0
 var pending_placement := ""
 var screen_topology: Array[Rect2i] = []
 var physical_connectors: Dictionary = {}
+var connectors_stale := false
+var connector_failures := 0
 
 var menu := ColorRect.new()
 var status := Label.new()
@@ -209,7 +211,7 @@ func _query_helper(source: String, option: String) -> Variant:
 	var output: Array = []
 	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
 	var bootstrap := "import base64; exec(base64.b64decode('%s'))" % encoded
-	var code := OS.execute("python3", PackedStringArray(["-W", "ignore", "-c", bootstrap, option]), output, true)
+	var code := OS.execute("python3", PackedStringArray(["-W", "ignore", "-c", bootstrap, option]), output)
 	var report := JSON.new()
 	if code in [0, 1] and not output.is_empty() and report.parse(str(output[0])) == OK:
 		return report.data
@@ -405,7 +407,8 @@ func _poll_placement() -> void:
 func _restore_output() -> void:
 	if DisplayServer.get_name() == "headless" or menu.visible:
 		return
-	_refresh_output_topology()
+	if not _refresh_output_topology():
+		return
 	if spatial_output.visible:
 		var candidates := matching_outputs(screen_topology, physical_connectors, presented_connector,
 			presented_screen.size, -1, presented_screen)
@@ -427,22 +430,39 @@ func _restore_output() -> void:
 			_present_screen(candidates[0])
 
 
-func _refresh_output_topology() -> void:
+## Returns false while the connector names are unknown. An output must not count as lost then.
+func _refresh_output_topology() -> bool:
 	var next: Array[Rect2i] = []
 	for index in range(DisplayServer.get_screen_count()):
 		next.append(_screen_area(index))
-	if next == screen_topology:
-		return
+	if next == screen_topology and not connectors_stale:
+		return true
 	screen_topology = next
-	physical_connectors.clear()
+	connectors_stale = false
 	if not managed_desktop:
-		return
+		physical_connectors.clear()
+		return true
+	var report: Variant = _query_connectors()
+	if report is Dictionary:
+		connector_failures = 0
+		physical_connectors = classify_connectors(report.get("outputs", []))
+		return true
+	# The query can fail while KDE changes its displays. Without the tool at all, match by size instead.
+	connector_failures += 1
+	if connector_failures < 5:
+		connectors_stale = true
+		return false
+	connector_failures = 0
+	physical_connectors.clear()
+	return true
+
+
+func _query_connectors() -> Variant:
 	var response: Array = []
 	if OS.execute("kscreen-doctor", ["-j"], response) != 0:
-		return
-	var report: Variant = JSON.parse_string("".join(response))
-	if report is Dictionary:
-		physical_connectors = classify_connectors(report.get("outputs", []))
+		return null
+	var parser := JSON.new()
+	return parser.data if parser.parse("".join(response)) == OK else null
 
 
 static func classify_connectors(outputs: Array) -> Dictionary:

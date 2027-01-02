@@ -830,8 +830,10 @@ def main(instance, parent):
                                 last_status = display_status("Sharing a live desktop window. Use your desktop to interact with it.")
                         app_status = panel.directory / "app-status.json"
                         if panel.managed and app_status.exists():
-                            last_status = display_status(json.loads(app_status.read_text()))
-                            app_status.unlink(missing_ok=True)
+                            try:
+                                last_status = display_status(take_json_request(app_status))
+                            except ValueError:
+                                pass # An unreadable message is no reason to close the screen.
                         if failure is None:
                             continue
                     else:

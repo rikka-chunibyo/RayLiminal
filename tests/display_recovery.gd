@@ -13,6 +13,13 @@ class OfflineWindowsDisplays extends WindowsDisplays:
 		launched.append(id)
 
 
+class FlakyLinuxDisplays extends LinuxDisplays:
+	var report: Variant = null
+
+	func _query_connectors() -> Variant:
+		return report
+
+
 class Bridge:
 	var events: PackedInt32Array
 	var calls: Array = []
@@ -92,7 +99,31 @@ func test_disconnected_windows_leases() -> bool:
 	return passed
 
 
+func test_failed_connector_query() -> bool:
+	var displays := FlakyLinuxDisplays.new()
+	displays.managed_desktop = true
+	var known := {Vector2i(1920, 0): "DP-1"}
+	displays.physical_connectors = known.duplicate()
+	displays.screen_topology = [Rect2i(9, 9, 9, 9)]
+	# One failed query keeps the known connectors and is tried again on the same topology.
+	var passed := not displays._refresh_output_topology() and displays.physical_connectors == known
+	displays.report = {"outputs": [{"enabled": true, "name": "HDMI-1", "pos": {"x": 0, "y": 0}}]}
+	passed = passed and displays._refresh_output_topology() and displays.physical_connectors.values() == ["HDMI-1"]
+	# Without the tool, stop asking and fall back to the screen size.
+	displays.report = null
+	displays.screen_topology = [Rect2i(9, 9, 9, 9)]
+	for attempt in 4:
+		passed = passed and not displays._refresh_output_topology()
+	passed = passed and displays._refresh_output_topology() and displays.physical_connectors.is_empty()
+	displays.free()
+	return passed
+
+
 func run() -> void:
+	if not test_failed_connector_query():
+		push_error("A failed display query must keep the known connectors and be tried again.")
+		quit(1)
+		return
 	if not await test_disconnected_windows_leases():
 		push_error("Windows must discard disconnected leases and their stale capture targets.")
 		quit(1)
