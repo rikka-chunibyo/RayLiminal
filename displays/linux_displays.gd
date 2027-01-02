@@ -114,6 +114,8 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	add_child(setup_timer)
 	_list_screens()
 	set_process(false)
+	if managed_desktop:
+		_repair_shortcut()
 	if managed_desktop and DisplayServer.get_name().to_lower() == "wayland":
 		_start_pointer_query()
 	elif not managed_desktop:
@@ -149,6 +151,26 @@ func _build_setup() -> void:
 	shortcut_buttons.append(add_button(row, "Remove Shortcut", _run_setup.bind("--remove-shortcut")))
 	consent_hint.hide()
 	shortcut_hint.hide()
+
+
+## After an update the shortcut can point to a deleted version. This copy then takes it over.
+func _repair_shortcut() -> void:
+	var entry := OS.get_data_dir().path_join("applications/io.github.rikka_chunibyo.RayLiminal.desktop")
+	if OS.has_feature("template") and FileAccess.file_exists(entry) and is_shortcut_broken(FileAccess.get_file_as_string(entry)):
+		_run_setup("--create-shortcut")
+
+
+static func is_shortcut_broken(entry: String) -> bool:
+	var lines := entry.split("\n")
+	if not lines.has("X-RayLiminal-Managed=true"):
+		return false
+	for line: String in lines:
+		if line.begins_with("Exec=\"") and line.ends_with("\""):
+			# Undo the escapes of desktop entry strings, then those of the quoted command.
+			var path := line.trim_prefix("Exec=\"").trim_suffix("\"").c_unescape()
+			path = RegEx.create_from_string("\\\\(.)").sub(path, "$1", true).replace("%%", "%")
+			return path.is_absolute_path() and not FileAccess.file_exists(path)
+	return false
 
 
 func _start_pointer_query() -> void:

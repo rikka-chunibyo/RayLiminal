@@ -175,6 +175,31 @@ esac""",
             self.assertEqual(self.run_option("--remove-shortcut", XDG_DATA_HOME=str(folder / "data")).returncode, 0)
             self.assertFalse(own.exists() or icon.exists())
 
+    def test_shortcut_uses_a_link_that_outlives_an_update(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            picture = folder / "rayliminal.png"
+            picture.write_bytes(b"picture")
+            own = folder / "data/applications/io.github.rikka_chunibyo.RayLiminal.desktop"
+            for version in ("1", "2"):
+                app = folder / f"RayLiminal-{version}/RayLiminal.x86_64"
+                app.parent.mkdir()
+                app.write_text("#!/bin/sh\n")
+                app.chmod(0o755)
+
+            def target():
+                result = self.run_option("--create-shortcut", "", "", str(folder / "RayLiminal-2/RayLiminal.x86_64"), str(picture),
+                                         XDG_DATA_HOME=str(folder / "data"), XDG_DATA_DIRS=str(folder / "system"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return re.search(r'^Exec="(.*)"$', own.read_text(), re.M)[1]
+
+            (folder / "broken").symlink_to("missing")
+            (folder / "RayLiminal").symlink_to("RayLiminal-1")
+            self.assertEqual(target(), f"{folder}/RayLiminal-2/RayLiminal.x86_64", "the link opens another version")
+            (folder / "RayLiminal").unlink()
+            (folder / "RayLiminal").symlink_to("RayLiminal-2")
+            self.assertEqual(target(), f"{folder}/RayLiminal/RayLiminal.x86_64")
+
     def test_unmanaged_non_file_shortcut_is_not_opened_or_removed(self):
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name) / "applications"

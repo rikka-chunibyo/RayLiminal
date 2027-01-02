@@ -295,10 +295,21 @@ if any(path != entry and path.is_file() and opens_app(path)
     print("RayLiminal is already in the app launcher.")
     sys.exit(0)
 
+def stable_path(app):
+    """The path through a link beside the app folder, such as RayLiminal -> RayLiminal-1.0, which outlives an update."""
+    try:
+        for link in sorted(app.parent.parent.iterdir()):
+            if (link.is_symlink() and link.lstat().st_uid in (0, os.getuid())
+                    and link.is_dir() and link.samefile(app.parent)):
+                return link / app.name
+    except OSError:
+        pass
+    return app
+
 def field(value):
     return value.replace(chr(92), chr(92) * 2).replace(chr(10), chr(92) + "n").replace(chr(13), chr(92) + "r").replace(chr(9), chr(92) + "t")
 
-exec_value = str(app).replace("%", "%%")
+exec_value = str(stable_path(app)).replace("%", "%%")
 for char in (chr(92), '"', chr(96), chr(36)):
     exec_value = exec_value.replace(char, chr(92) + char)
 

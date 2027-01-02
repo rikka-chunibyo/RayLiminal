@@ -30,7 +30,7 @@ External output starts a foreground service to retain the session. When Android 
 
 ## Linux screens
 
-Open **Setup → Install required components** and approve any system prompts. On KDE, **Setup → Create Shortcut** adds RayLiminal to the app launcher, unless a launcher for it is already there. **Remove Shortcut** removes that entry. Then open **Workspace**, select the glasses or external display, and click **Present 3D scene**.
+Open **Setup → Install required components** and approve any system prompts. On KDE, **Setup → Create Shortcut** adds RayLiminal to the app launcher, unless a launcher for it is already there. **Remove Shortcut** removes that entry. If an update leaves the shortcut pointing to a deleted version, open the new version once to repair it. With a link beside the app folder, such as `RayLiminal` → `RayLiminal-1.0`, the shortcut uses the link. Then open **Workspace**, select the glasses or external display, and click **Present 3D scene**.
 
 In the glasses toolbar, choose **Add screen**. It appears as an empty window that works like a monitor. Add as many as you need. **Remove screen** or the x in the title bar takes one away.
 

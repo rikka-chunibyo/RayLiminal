@@ -27,6 +27,14 @@ func run() -> void:
 	check("setup opens its page", shell.pages["setup"].visible and not shell.pages["workspace"].visible)
 	check("one page is marked", shell.nav_buttons.values().filter(func(button: Button) -> bool: return button.button_pressed).size() == 1)
 
+	var app := ProjectSettings.globalize_path("user://my $app %.x86_64")
+	FileAccess.open(app, FileAccess.WRITE).store_string("app")
+	var command := app.replace("%", "%%").replace("$", "\\\\$")
+	var entry := "[Desktop Entry]\nExec=\"%s\"\nX-RayLiminal-Managed=true\n"
+	check("working shortcut is left alone", not LinuxDisplays.is_shortcut_broken(entry % command))
+	check("shortcut to a deleted version is repaired", LinuxDisplays.is_shortcut_broken(entry % (command + ".old")))
+	check("other launchers are left alone", not LinuxDisplays.is_shortcut_broken((entry % (command + ".old")).replace("Managed=true", "Managed=false")))
+
 	displays.setup_option = "--create-shortcut"
 	check("shortcut setup writes the icon", displays._write_setup_files()
 		and Image.load_from_file(displays.setup_directory.path_join("rayliminal.png")).get_size() == Vector2i(256, 256))
