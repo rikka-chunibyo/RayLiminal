@@ -14,6 +14,7 @@ const DEFAULT_SHORTCUTS := {"layout": KEY_F2, "recenter": KEY_F3, "maximize": KE
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
 const SCREEN := "rayliminal:screen"
+const SETUP_WIDTH := 420
 var capture_size := Vector2i(1920, 1080)
 var capture_rate := DEFAULT_RATE
 var screen_sizes: Dictionary[int, Vector2i] = {}
@@ -137,9 +138,14 @@ func build_setup_dialog(content: Control) -> AcceptDialog:
 	dialog.title = tr("Setup")
 	dialog.ok_button_text = tr("Done")
 	dialog.initial_position = Window.WINDOW_INITIAL_POSITION_CENTER_MAIN_WINDOW_SCREEN
-	content.custom_minimum_size.x = 380
+	content.custom_minimum_size.x = SETUP_WIDTH
+	for label: Label in content.find_children("*", "Label", true, false):
+		# A wrapping label without a width asks for one line per word, which makes the dialog very tall.
+		label.custom_minimum_size.x = SETUP_WIDTH
 	dialog.add_child(content)
 	add_child(dialog)
+	# A window grows with its contents but does not shrink by itself.
+	content.minimum_size_changed.connect(dialog.reset_size, CONNECT_DEFERRED)
 	return dialog
 
 
