@@ -21,6 +21,9 @@ class Bridge:
 	func launchApp(id: int, app: String, width: int, height: int, _fps: int, mode: int) -> void:
 		launched.append([id, app, width, height, mode])
 
+	func isAppPanel(id: int) -> bool:
+		return id == 20
+
 	func canOpenAppOnPanel(id: int) -> bool:
 		return id == 20
 
@@ -98,10 +101,17 @@ func run() -> void:
 		focus[0] = 21
 		toolbar.set_search("Notes")
 		toolbar.activate()
+	# An app that Shizuku took along can be opened again in its window. Window 20 still has its app.
+	var reopens := []
+	for id: int in [20, 21]:
+		focus[0] = id
+		toolbar.close_menu()
+		toolbar.fire_action(5)
+		reopens.append(toolbar.entries.any(func(tool: Dictionary) -> bool: return tool["id"] == "reopen"))
 	var attached := bridge.appended == [[20, "test.notes"]]
-	var ok := found and per_app and attached and icons_work
+	var ok := found and per_app and attached and icons_work and reopens == [false, true]
 	print("Per-app layouts, icons, and an existing screen’s launcher: ",
-		"passed" if ok else [found, per_app, attached, icons_work])
+		"passed" if ok else [found, per_app, attached, icons_work, reopens])
 	toolbar.free()
 	displays.workspace.free()
 	displays.pad.hold.free()

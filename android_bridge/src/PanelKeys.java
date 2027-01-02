@@ -43,6 +43,11 @@ final class PanelKeys {
         send(displayId, KeyEvent.changeAction(down, KeyEvent.ACTION_UP));
     }
 
+    static boolean canType(String text) {
+        return text.isEmpty()
+                || KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray()) != null;
+    }
+
     boolean text(int displayId, String text) throws ReflectiveOperationException {
         KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(text.toCharArray());
         if (events == null) return false;

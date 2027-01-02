@@ -18,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 public final class PanelService extends IPanelService.Stub {
@@ -151,7 +152,13 @@ public final class PanelService extends IPanelService.Stub {
             if (freeform) command.addAll(Arrays.asList("--windowingMode", FREEFORM_WINDOWING_MODE));
             command.addAll(Arrays.asList("-a", Intent.ACTION_MAIN, "-c", Intent.CATEGORY_LAUNCHER,
                     "-f", "0x10000000", "-n", launch.getComponent().flattenToString()));
-            String output = run(command.toArray(new String[0]));
+            String output;
+            try {
+                output = run(command.toArray(new String[0]));
+            } catch (TimeoutException error) {
+                // A large app can need longer for its first picture. Its task shows whether it started.
+                output = error.getMessage();
+            }
             for (int attempt = 0; attempt < 5; attempt++) {
                 String dump = run("/system/bin/dumpsys", "activity", "activities");
                 PanelTasks.Activity task = PanelTasks.find(dump, displayId, packageName);
@@ -310,7 +317,7 @@ public final class PanelService extends IPanelService.Stub {
         reader.setDaemon(true);
         reader.start();
         try {
-            if (!process.waitFor(8, TimeUnit.SECONDS)) throw new java.io.IOException("Android command timed out.");
+            if (!process.waitFor(8, TimeUnit.SECONDS)) throw new TimeoutException("Android command timed out.");
             reader.join(1000);
             if (reader.isAlive()) throw new java.io.IOException("Could not read Android command output.");
             String answer = output.toString();

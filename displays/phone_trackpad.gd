@@ -6,6 +6,7 @@ var two_fingers := false
 var travel := 0.0
 var scroll_amount := 0.0
 var gesture_button := 0
+var held := false
 var hold := Timer.new()
 
 
@@ -14,6 +15,7 @@ func _ready() -> void:
 	hold.wait_time = 0.45
 	hold.timeout.connect(func() -> void:
 		if fingers.size() == 1 and travel < 13 and gesture_button == 0:
+			held = true
 			_toggle_drag(MOUSE_BUTTON_LEFT)
 	)
 	add_child(hold)
@@ -39,6 +41,7 @@ func _gui_input(event: InputEvent) -> void:
 				two_fingers = false
 				travel = 0.0
 				scroll_amount = 0.0
+				held = false
 				hold.start()
 			fingers[event.index] = event.position
 			two_fingers = two_fingers or fingers.size() > 1
@@ -50,6 +53,9 @@ func _gui_input(event: InputEvent) -> void:
 				hold.stop()
 				if gesture_button == MOUSE_BUTTON_LEFT:
 					_toggle_drag(MOUSE_BUTTON_LEFT)
+				elif held:
+					# The hold already pressed something that cannot be dragged, such as a button or empty space.
+					controls.click(MOUSE_BUTTON_LEFT, false)
 				elif travel < 13:
 					if two_fingers and controls.arranging and not controls.show_apps:
 						_toggle_drag(MOUSE_BUTTON_RIGHT)
@@ -91,5 +97,6 @@ func _toggle_drag(button: int) -> void:
 func clear() -> void:
 	hold.stop()
 	fingers.clear()
+	held = false
 	gesture_button = 0
 	controls.cancel_drag()

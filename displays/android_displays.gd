@@ -165,8 +165,10 @@ func _send_trackpad_text(enter: bool) -> void:
 	var id: int = panel_index.call()
 	if output_controls.show_apps or java == null or not java.isAppPanel(id):
 		return
-	java.panelText(id, typing.text, enter)
-	typing.clear()
+	if java.panelText(id, typing.text, enter):
+		typing.clear()
+	else:
+		output_controls.show_notice(output_status())
 
 
 func _open_trackpad() -> void:
@@ -203,6 +205,10 @@ func _close_trackpad() -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_FOCUS_OUT and is_instance_valid(pad) and pad.is_node_ready():
+		pad.clear()
+	elif what == NOTIFICATION_APPLICATION_RESUMED and java != null:
+		# The glasses window collected input during the pause. Its clicks would hit whatever is there now.
+		java.pollOutputInput()
 		pad.clear()
 
 
@@ -264,6 +270,11 @@ func open_on_screen(id: int, app: String) -> void:
 	if can_open_on_screen(id):
 		java.openAppOnPanel(id, app)
 		remember_app(app)
+
+
+## Android ends all apps here when Shizuku stops. Their windows stay, and can then open them again.
+func can_reopen_app(id: int) -> bool:
+	return java != null and id >= 0 and not java.isAppPanel(id)
 
 
 func launch_app_panel(id: int, app: String) -> void:

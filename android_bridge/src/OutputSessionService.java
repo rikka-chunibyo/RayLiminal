@@ -13,10 +13,16 @@ import android.util.Log;
 
 /** Retains an active wired display session while the phone UI is in the background. */
 public final class OutputSessionService extends Service {
+    static final String STOP = "stop";
     private static final String CHANNEL = "external-output";
     private PowerManager.WakeLock wakeLock;
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && STOP.equals(intent.getAction())) {
+            // A newer start keeps the service running.
+            stopSelf(startId);
+            return START_NOT_STICKY;
+        }
         try {
             Notification.Builder notification;
             if (Build.VERSION.SDK_INT >= 26) {

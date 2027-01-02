@@ -125,7 +125,7 @@ public final class DisplayBridge {
         this.activity = activity;
         manager = (DisplayManager) activity.getSystemService(Context.DISPLAY_SERVICE);
         serviceArgs = new Shizuku.UserServiceArgs(new ComponentName(activity, PanelService.class))
-                .tag("rayliminal-panels").processNameSuffix("panel-service").version(14).daemon(false);
+                .tag("rayliminal-panels").processNameSuffix("panel-service").version(15).daemon(false);
         Shizuku.addRequestPermissionResultListener(permission);
         Shizuku.addBinderDeadListener(binderDead);
         Shizuku.addBinderReceivedListenerSticky(binderReceived);
@@ -234,7 +234,6 @@ public final class DisplayBridge {
                 if (presentation == window) {
                     presentation = null;
                     output = null;
-                    clearOutputFrames();
                     stopOutputSession();
                     report("External presentation ended.");
                 }
@@ -269,7 +268,6 @@ public final class DisplayBridge {
         output = null;
         if (old != null) {
             old.dismiss();
-            clearOutputFrames();
             stopOutputSession();
         }
         report("External output stopped.");
@@ -288,7 +286,12 @@ public final class DisplayBridge {
             });
         }
         Context context = activity.getApplicationContext();
-        context.stopService(new Intent(context, OutputSessionService.class));
+        try {
+            // stopService would crash the app if the service has not shown its notification yet.
+            context.startService(new Intent(context, OutputSessionService.class).setAction(OutputSessionService.STOP));
+        } catch (RuntimeException ignored) {
+            // Android refuses this only when the service is not running.
+        }
     }
 
     public boolean supportsPhonePanelControl() {
@@ -325,10 +328,6 @@ public final class DisplayBridge {
                 }
             });
         });
-    }
-
-    private void clearOutputFrames() {
-        for (Slot slot : slots.values()) slot.outputPixels = null;
     }
 
     public void presentFrame(byte[] pixels, int width, int height, int[] panelIds, float[] corners) {
@@ -664,8 +663,18 @@ public final class DisplayBridge {
         sendInput(index, (owner, id) -> owner.key(index, id, key, modifiers));
     }
 
-    public void panelText(int index, String text, boolean enter) {
+    /** Returns false if nothing can be sent, so the caller can keep the text. */
+    public boolean panelText(int index, String text, boolean enter) {
+        if (!isAppPanel(index) || pending.contains(index)) {
+            report("This screen is unavailable.");
+            return false;
+        }
+        if (!PanelKeys.canType(text)) {
+            report("App input failed: %s", "The Android virtual keyboard cannot type this text.");
+            return false;
+        }
         sendInput(index, (owner, id) -> owner.typeText(index, id, text, enter));
+        return true;
     }
 
     public int[] pollOutputInput() {
@@ -762,6 +771,8 @@ public final class DisplayBridge {
             closed = true;
             waiting.clear();
             stopOutputOnUi();
+            // The app can end before a stop request arrives, and Android would start it again for that.
+            activity.stopService(new Intent(activity, OutputSessionService.class));
             slots.forEach(this::releasePanel);
             slots.clear();
             Shizuku.removeBinderReceivedListener(binderReceived);
@@ -846,11 +857,10 @@ public final class DisplayBridge {
                 source.get(pixels, row * line, line);
             }
             slot.frame.set(pixels);
+            // An app that stays still sends no other frame for output that starts later.
+            slot.outputPixels = pixels;
             FrameView view = output;
-            if (view != null) {
-                slot.outputPixels = pixels;
-                view.sourceChanged();
-            }
+            if (view != null) view.sourceChanged();
         }
     }
 
@@ -984,7 +994,11 @@ public final class DisplayBridge {
 
         @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
             if (!PanelKeys.supported(keyCode)) return super.onKeyDown(keyCode, event);
-            inputEvents.add(new int[] {3, keyCode, event.getUnicodeChar(), event.getMetaState(), event.getRepeatCount()});
+            int character = event.getUnicodeChar();
+            int modifiers = event.getMetaState();
+            // AltGr also counts as Alt. Once it has chosen a character, it is no shortcut.
+            if (character > 0 && (modifiers & KeyEvent.META_ALT_RIGHT_ON) != 0) modifiers &= ~KeyEvent.META_ALT_MASK;
+            inputEvents.add(new int[] {3, keyCode, character, modifiers, event.getRepeatCount()});
             return true;
         }
 
