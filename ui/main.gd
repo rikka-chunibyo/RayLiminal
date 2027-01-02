@@ -980,9 +980,10 @@ func _restore_panel(index: int) -> void:
 		_update_status()
 
 
-func _load_layout() -> void:
-	var config := ConfigFile.new()
-	config.load(settings_path)
+func _load_layout(config: ConfigFile = null) -> void:
+	if config == null:
+		config = ConfigFile.new()
+		config.load(settings_path)
 	var saved_spacing: Variant = config.get_value("workspace", "spacing", 47.0)
 	spacing = 47.0
 	if (saved_spacing is float or saved_spacing is int) and is_finite(float(saved_spacing)):
@@ -1115,6 +1116,7 @@ func _open_profiles() -> void:
 	fields.add_child(name_field)
 	var save_button := dialog.get_ok_button()
 	save_button.disabled = true
+	dialog.register_text_enter(name_field)
 	name_field.text_changed.connect(func(text: String) -> void:
 		save_button.disabled = text.strip_edges().is_empty()
 	)
@@ -1127,6 +1129,9 @@ func _open_profiles() -> void:
 	load_button.text = tr("Load workspace")
 	load_button.disabled = names.item_count == 0
 	fields.add_child(load_button)
+	var problem := Shell.paragraph(tr("This workspace could not be opened."))
+	problem.hide()
+	fields.add_child(problem)
 	dialog.confirmed.connect(func() -> void:
 		var name := name_field.text.strip_edges().validate_filename()
 		if not name.is_empty():
@@ -1134,20 +1139,27 @@ func _open_profiles() -> void:
 		dialog.queue_free()
 	)
 	load_button.pressed.connect(func() -> void:
-		var path := FOLDER.path_join(names.get_item_text(names.selected) + ".cfg")
-		_restore_zoom()
-		while not panel_ids.is_empty():
-			_delete_panel(panel_ids.size() - 1)
-		var previous := settings_path
-		settings_path = path
-		_load_layout()
-		settings_path = previous
-		save_timer.start()
-		dialog.queue_free()
+		if _open_profile(FOLDER.path_join(names.get_item_text(names.selected) + ".cfg")):
+			dialog.queue_free()
+		else:
+			problem.show()
 	)
 	dialog.canceled.connect(dialog.queue_free)
 	_dialog_host().add_child(dialog)
 	dialog.popup_centered()
+
+
+## Keeps the current screens if the file is missing or damaged.
+func _open_profile(path: String) -> bool:
+	var config := ConfigFile.new()
+	if config.load(path) != OK or not config.has_section("workspace"):
+		return false
+	_restore_zoom()
+	while not panel_ids.is_empty():
+		_delete_panel(panel_ids.size() - 1)
+	_load_layout(config)
+	save_timer.start()
+	return true
 
 
 func _set_spacing(value: float) -> void:
@@ -1172,7 +1184,9 @@ func _notification(what: int) -> void:
 			driver_message = driver_pose.localized_message()
 		if displays != null:
 			_update_status()
-	if what == NOTIFICATION_WM_CLOSE_REQUEST and not save_timer.is_stopped():
+	# Android can end a paused app without closing its window first.
+	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_WM_GO_BACK_REQUEST, NOTIFICATION_APPLICATION_PAUSED] \
+			and not save_timer.is_stopped():
 		_save_layout()
 
 
@@ -1196,7 +1210,9 @@ func _write_layout(path: String) -> void:
 		if displays.screen_sizes.has(panel_ids[index]):
 			source["resolution"] = displays.screen_size(panel_ids[index])
 		config.set_value("sources", str(index), source)
-	if config.save(path) != OK:
+	# Replace the old file only when the new one is complete.
+	var pending := path + ".tmp"
+	if config.save(pending) != OK or DirAccess.rename_absolute(pending, path) != OK:
 		status.text = tr("Layout could not be saved.")
 
 

@@ -51,8 +51,24 @@ func run() -> void:
 	await process_frame
 	var follows: bool = draws[0] > 0
 
+	# A damaged workspace file must not close the screens that are open.
+	var profile := path + ".profile"
+	main._write_layout(profile)
+	var written := not FileAccess.file_exists(profile + ".tmp")
+	FileAccess.open(path, FileAccess.WRITE).store_string("[workspace\npanel_count=")
+	var before: Array = main.panel_ids.duplicate()
+	var refused: bool = (not main._open_profile(path) and not main._open_profile(path + ".gone")
+		and not before.is_empty() and main.panel_ids == before)
+	main._add_panel({"type": "app", "app": "extra", "label": "App"})
+	var opened: bool = (main._open_profile(profile) and main.panel_ids.size() == before.size()
+		and main.restore_ids == main.panel_ids and main.workspace.layout_slots == [4])
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(profile))
+	main.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+	var paused := ConfigFile.new()
+	var saved_early: bool = main.save_timer.is_stopped() and paused.load(path) == OK
+
 	main.save_timer.stop()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-	var passed := kept and hidden and shown and continues and idle and follows
-	print("Saved positions, maximized windows and title bars: ", "passed" if passed else [kept, hidden, shown, continues, idle, follows])
+	var passed := kept and hidden and shown and continues and idle and follows and written and refused and opened and saved_early
+	print("Saved positions, maximized windows and title bars: ", "passed" if passed else [kept, hidden, shown, continues, idle, follows, written, refused, opened, saved_early])
 	quit(0 if passed else 1)

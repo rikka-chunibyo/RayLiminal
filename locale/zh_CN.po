@@ -516,6 +516,9 @@ msgstr "保存工作区"
 msgid "Load workspace"
 msgstr "载入工作区"
 
+msgid "This workspace could not be opened."
+msgstr "无法打开此工作区。"
+
 msgid "Share desktop window"
 msgstr "分享桌面窗口"
 
