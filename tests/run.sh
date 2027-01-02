@@ -14,7 +14,7 @@ run_test() {
     shift
     mkdir -p -m 700 -- "$home"
     HOME="$home" XDG_RUNTIME_DIR="$home" XDG_DATA_HOME="$home" XDG_CONFIG_HOME="$home" XDG_CACHE_HOME="$home" \
-        timeout 120 "$@" >"$log" 2>&1 </dev/null || status=$?
+        timeout 60 "$@" >"$log" 2>&1 </dev/null || status=$?
     # Godot can report a broken script and still end as if all went well.
     if (( status == 0 )) && ! grep -qaE '^(SCRIPT ERROR|Traceback)' "$log"; then
         echo "passed  $name"

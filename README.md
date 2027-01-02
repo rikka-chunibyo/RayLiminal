@@ -128,6 +128,15 @@ GODOT_BIN=/path/to/godot tests/run.sh
 
 With `xvfb-run` installed, this also checks that the rendered preview contains a panel. The smoke check covers panel selection from head poses, a still view without tracking, recentering, showing a picture, restoring the demo texture, and editing and reloading a transformed panel.
 
+## Releases
+
+GitHub tests and builds every push. The packages of each run are on its page under **Actions**. To publish a release:
+
+1. Set `config/version` in `project.godot`, and add a section with the same number to `CHANGELOG.md`. It becomes the release notes, which the app also shows before an update.
+2. Commit, then push a tag with that number, such as `git tag v1.2.3 && git push origin main v1.2.3`.
+
+The release appears once the tests pass and both packages have started. It contains the Linux and Windows packages and their checksums. The pointer in the Linux package is built for the KWin version that Kubuntu 26.04 has at that time. The Android app is not part of it.
+
 ## Build the test packages
 
 Use Godot 4.5.1 and its matching export templates. For the bridge-enabled APK, configure the Android SDK, JDK 17 and debug keystore in Godot. Set `ANDROID_SDK_ROOT` and `JAVA_HOME` in the shell. Install the matching Godot Android build template, Android SDK Platform 35, Build Tools 35.0.0 and NDK 28.1.13356709. The script adds the native bridge, the Shizuku provider and its pinned libraries to the generated Gradle project, then exports the debug-signed ARM64 APK. The Windows script requires a MinGW-w64 x86-64 C++ toolchain with C++20 support. Distribute the three executables and `install-vdd.ps1` together.
