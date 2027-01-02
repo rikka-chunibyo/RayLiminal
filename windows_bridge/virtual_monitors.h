@@ -13,28 +13,47 @@ struct Topology {
     std::vector<DISPLAYCONFIG_PATH_INFO> paths;
     std::vector<DISPLAYCONFIG_MODE_INFO> modes;
 
-    bool read(UINT32 flags) {
-        for (int attempt = 0; attempt < 3; ++attempt) {
+    LONG read(UINT32 flags) {
+        LONG result = ERROR_INSUFFICIENT_BUFFER;
+        for (int attempt = 0; attempt < 3 && result == ERROR_INSUFFICIENT_BUFFER; ++attempt) {
             UINT32 pathCount = 0, modeCount = 0;
-            if (GetDisplayConfigBufferSizes(flags, &pathCount, &modeCount) != ERROR_SUCCESS) return false;
+            result = GetDisplayConfigBufferSizes(flags, &pathCount, &modeCount);
+            if (result != ERROR_SUCCESS) break;
             paths.resize(pathCount);
             modes.resize(modeCount);
-            const auto result = QueryDisplayConfig(flags, &pathCount, paths.data(), &modeCount, modes.data(), nullptr);
-            if (result == ERROR_INSUFFICIENT_BUFFER) continue;
+            result = QueryDisplayConfig(flags, &pathCount, paths.data(), &modeCount, modes.data(), nullptr);
+            if (result != ERROR_SUCCESS) continue;
             paths.resize(pathCount);
             modes.resize(modeCount);
-            return result == ERROR_SUCCESS;
         }
-        return false;
+        return result;
     }
 
-    LONG apply() {
+    // The main display is always the one at 0, 0. When that one was taken out, the first of the others follows.
+    void placeMain() {
+        const auto position = [&](const auto &path) {
+            const auto index = path.sourceInfo.modeInfoIdx;
+            return index < modes.size() ? modes[index].sourceMode.position : POINTL{};
+        };
+        if (paths.empty() || std::any_of(paths.begin(), paths.end(), [&](const auto &path) {
+                return position(path).x == 0 && position(path).y == 0;
+            })) return;
+        const auto first = position(paths.front());
+        for (auto &mode : modes) {
+            if (mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE) continue;
+            mode.sourceMode.position.x -= first.x;
+            mode.sourceMode.position.y -= first.y;
+        }
+    }
+
+    LONG apply(UINT32 extra = 0) {
+        placeMain();
         const UINT32 flags = SDC_USE_SUPPLIED_DISPLAY_CONFIG;
         const auto pathCount = static_cast<UINT32>(paths.size());
         const auto modeCount = static_cast<UINT32>(modes.size());
         const auto valid = SetDisplayConfig(pathCount, paths.data(), modeCount, modes.data(), flags | SDC_VALIDATE);
         if (valid != ERROR_SUCCESS) return valid;
-        return SetDisplayConfig(pathCount, paths.data(), modeCount, modes.data(), flags | SDC_APPLY);
+        return SetDisplayConfig(pathCount, paths.data(), modeCount, modes.data(), flags | SDC_APPLY | extra);
     }
 };
 
@@ -76,15 +95,24 @@ inline std::wstring sourceName(const DISPLAYCONFIG_PATH_INFO &path) {
     return name.viewGdiDeviceName;
 }
 
-inline LONG enable(DISPLAYCONFIG_PATH_INFO &selected) {
+// Is this display still on? Without an answer, such as while Windows is locked, nothing is known to be wrong.
+inline bool isActive(const DISPLAYCONFIG_PATH_INFO &owned) {
+    Topology active;
+    return active.read(QDC_ONLY_ACTIVE_PATHS) != ERROR_SUCCESS
+        || std::any_of(active.paths.begin(), active.paths.end(), [&](const auto &path) { return sameTarget(path, owned); });
+}
+
+// Turns on a free virtual display, or with "again" the one that was selected before.
+inline LONG enable(DISPLAYCONFIG_PATH_INFO &selected, bool again = false) {
     Topology topology;
-    if (!topology.read(QDC_ALL_PATHS)) return ERROR_NOT_SUPPORTED;
+    if (const auto status = topology.read(QDC_ALL_PATHS)) return status;
     auto all = topology.paths;
     std::erase_if(topology.paths, [](const auto &path) { return !(path.flags & DISPLAYCONFIG_PATH_ACTIVE); });
     if (topology.paths.empty()) return ERROR_NOT_SUPPORTED;
     LONG failure = ERROR_NO_MORE_ITEMS;
     for (auto candidate : all) {
-        if (!candidate.targetInfo.targetAvailable || !isMttAdapter(candidate.targetInfo.adapterId)
+        if (!candidate.targetInfo.targetAvailable || (again && !sameTarget(candidate, selected))
+            || !isMttAdapter(candidate.targetInfo.adapterId)
             || std::any_of(topology.paths.begin(), topology.paths.end(), [&](const auto &path) {
                 return sameTarget(path, candidate) || sameSource(path, candidate);
             })) continue;
@@ -161,7 +189,7 @@ inline std::vector<Mode> modesFor(const std::wstring &name) {
 inline LONG setMode(const DISPLAYCONFIG_PATH_INFO &owned, const Mode &mode) {
     if (!validMode(mode) || !isMttAdapter(owned.targetInfo.adapterId)) return ERROR_INVALID_PARAMETER;
     Topology active;
-    if (!active.read(QDC_ONLY_ACTIVE_PATHS)) return ERROR_NOT_SUPPORTED;
+    if (const auto status = active.read(QDC_ONLY_ACTIVE_PATHS)) return status;
     auto path = std::find_if(active.paths.begin(), active.paths.end(), [&](const auto &candidate) {
         return sameTarget(candidate, owned);
     });
@@ -200,11 +228,12 @@ inline LONG setMode(const DISPLAYCONFIG_PATH_INFO &owned, const Mode &mode) {
 
 inline LONG disable(const DISPLAYCONFIG_PATH_INFO &owned) {
     Topology active;
-    if (!active.read(QDC_ONLY_ACTIVE_PATHS)) return ERROR_NOT_SUPPORTED;
+    if (const auto status = active.read(QDC_ONLY_ACTIVE_PATHS)) return status;
     if (!isMttAdapter(owned.targetInfo.adapterId)) return ERROR_DEVICE_NOT_CONNECTED;
     const auto count = std::erase_if(active.paths, [&](const auto &path) { return sameTarget(path, owned); });
     if (!count) return ERROR_SUCCESS;
-    if (active.paths.empty()) return ERROR_NOT_SUPPORTED;
+    // Windows needs one display. The glasses can have been the only other one.
+    if (active.paths.empty()) return ERROR_BUSY;
     return active.apply();
 }
 

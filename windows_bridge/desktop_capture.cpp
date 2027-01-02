@@ -4,6 +4,7 @@
 #include <windows.h>
 #include "virtual_monitors.h"
 #include <setupapi.h>
+#include <timeapi.h>
 
 #include <algorithm>
 #include <chrono>
@@ -14,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <cwctype>
+#include <iterator>
 #include <set>
 #include <string>
 #include <vector>
@@ -168,8 +170,15 @@ struct Frame {
 
     bool write(const RECT &area, unsigned sequence, const fs::path &file) {
         const LONG sw = area.right - area.left, sh = area.bottom - area.top;
-        if (!StretchBlt(canvas, 0, 0, width, height, screen, area.left, area.top, sw, sh,
-                        SRCCOPY | CAPTUREBLT)) return false;
+        if (sw == LONG(width) && sh == LONG(height)) {
+            if (!BitBlt(canvas, 0, 0, sw, sh, screen, area.left, area.top, SRCCOPY | CAPTUREBLT)) return false;
+        } else {
+            // By default, GDI combines the pixels it leaves out with AND. Light text on a dark page then disappears.
+            SetStretchBltMode(canvas, HALFTONE);
+            SetBrushOrgEx(canvas, 0, 0, nullptr);
+            if (!StretchBlt(canvas, 0, 0, width, height, screen, area.left, area.top, sw, sh,
+                            SRCCOPY | CAPTUREBLT)) return false;
+        }
         GdiFlush();
         const size_t length = size_t(width) * height * 4;
         for (size_t offset = 0; offset < length; offset += 4) {
@@ -196,27 +205,62 @@ struct Frame {
 };
 
 struct PanelInput {
+    static constexpr WPARAM masks[] = {MK_LBUTTON, MK_RBUTTON, MK_MBUTTON};
+    static constexpr UINT presses[] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN};
+    static constexpr UINT secondPresses[] = {WM_LBUTTONDBLCLK, WM_RBUTTONDBLCLK, WM_MBUTTONDBLCLK};
+    static constexpr UINT releases[] = {WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP};
     HWND keyboard = nullptr;
     HWND dragging = nullptr;
     WPARAM buttons = 0;
+    POINT last{};
+    HWND clicked = nullptr;
+    unsigned clickedButton = 0;
+    POINT clickedPoint{};
+    ULONGLONG clickedTime = 0;
 
-    void pointer(const RECT &area, long x, long y, unsigned button, bool down) {
-        POINT point{area.left + x, area.top + y};
-        if (!PtInRect(&area, point)) return;
-        HWND window = dragging ? dragging : WindowFromPoint(point);
-        if (!window) return;
+    static void post(HWND window, POINT point, UINT message, WPARAM wParam) {
+        RECT seen{}, own{};
+        if (!ScreenToClient(window, &point) || !GetClientRect(window, &seen)) return;
+        // On a scaled display, an app that is not aware of it counts in larger units than pixels.
+        const auto context = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(window));
+        if (GetClientRect(window, &own) && seen.right > 0 && seen.bottom > 0) {
+            point = {MulDiv(point.x, own.right, seen.right), MulDiv(point.y, own.bottom, seen.bottom)};
+        }
+        if (message == WM_MOUSEWHEEL) ClientToScreen(window, &point);
+        SetThreadDpiAwarenessContext(context);
+        PostMessageW(window, message, wParam, MAKELPARAM(point.x, point.y));
+    }
 
-        POINT client = point;
-        if (!ScreenToClient(window, &client)) return;
-        const LPARAM local = MAKELPARAM(client.x, client.y);
+    // Windows makes double clicks only from real mouse input, not from posted messages.
+    bool isSecondClick(HWND window, POINT point, unsigned button) {
+        const auto now = GetTickCount64();
+        // The head moves between two clicks, so they can be further apart than with a mouse on a desk.
+        const bool second = window && window == clicked && button == clickedButton
+            && now - clickedTime <= GetDoubleClickTime()
+            && std::abs(point.x - clickedPoint.x) <= 16 && std::abs(point.y - clickedPoint.y) <= 16;
+        clicked = second ? nullptr : window;
+        clickedButton = button;
+        clickedPoint = point;
+        clickedTime = now;
+        return second && (GetClassLongPtrW(window, GCL_STYLE) & CS_DBLCLKS);
+    }
+
+    void pointer(const RECT &area, LONG x, LONG y, unsigned button, bool down) {
+        if (IsRectEmpty(&area)) return;
+        // The display can have become smaller since. Without its release, a button would stay down.
+        const POINT point{std::clamp(area.left + x, area.left, area.right - 1),
+                          std::clamp(area.top + y, area.top, area.bottom - 1)};
+        // A menu, for example, can close while the button is still down on it.
+        if (!IsWindow(dragging)) dragging = nullptr;
+        const HWND window = dragging ? dragging : WindowFromPoint(point);
+        last = point;
         if (button == 0) {
-            PostMessageW(window, WM_MOUSEMOVE, buttons, local);
+            post(window, point, WM_MOUSEMOVE, buttons);
         } else if (button <= 3) {
-            static constexpr WPARAM masks[] = {MK_LBUTTON, MK_RBUTTON, MK_MBUTTON};
-            static constexpr UINT press[] = {WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN};
-            static constexpr UINT release[] = {WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP};
             const auto i = button - 1;
+            auto message = releases[i];
             if (down) {
+                message = isSecondClick(window, point, button) ? secondPresses[i] : presses[i];
                 dragging = window;
                 keyboard = window;
                 buttons |= masks[i];
@@ -224,11 +268,20 @@ struct PanelInput {
                 buttons &= ~masks[i];
                 if (!buttons) dragging = nullptr;
             }
-            PostMessageW(window, down ? press[i] : release[i], buttons, local);
+            post(window, point, message, buttons);
         } else if ((button == 4 || button == 5) && down) {
-            PostMessageW(window, WM_MOUSEWHEEL, MAKEWPARAM(buttons, button == 4 ? WHEEL_DELTA : -WHEEL_DELTA),
-                         MAKELPARAM(point.x, point.y));
+            post(window, point, WM_MOUSEWHEEL, MAKEWPARAM(buttons, button == 4 ? WHEEL_DELTA : -WHEEL_DELTA));
         }
+    }
+
+    // Ends a drag when the rest of it cannot arrive any more.
+    void release() {
+        for (unsigned i = 0; i < std::size(masks); ++i) {
+            if (!(buttons & masks[i])) continue;
+            buttons &= ~masks[i];
+            post(dragging, last, releases[i], buttons);
+        }
+        dragging = nullptr;
     }
 
     void key(unsigned value, bool text) const {
@@ -242,7 +295,9 @@ struct PanelInput {
                 PostMessageW(keyboard, WM_CHAR, value, 1);
             }
         } else if (value > 0 && value <= 0xff) {
-            const auto scan = MapVirtualKeyW(value, MAPVK_VK_TO_VSC);
+            UINT scan = MapVirtualKeyW(value, MAPVK_VK_TO_VSC);
+            // Without this mark, the arrow, Home, End, Page and Delete keys are those of the number pad.
+            if ((value >= VK_PRIOR && value <= VK_DOWN) || value == VK_DELETE) scan |= KF_EXTENDED;
             // The app's own TranslateMessage call adds WM_CHAR for Enter, Backspace and Tab.
             PostMessageW(keyboard, WM_KEYDOWN, value, 1 | (scan << 16));
             PostMessageW(keyboard, WM_KEYUP, value, static_cast<LPARAM>(0xc0000001u | (scan << 16)));
@@ -259,31 +314,29 @@ struct PanelInput {
         bool translating = false;
         for (const auto &command : commands) {
             std::ifstream stream(command);
+            if (!stream) break;
             std::string action;
+            LONG values[4]{};
+            int count = 0;
             stream >> action;
-            if (action == "pointer") {
-                long x, y;
-                unsigned button, down;
-                if (stream >> x >> y >> button >> down) pointer(area, x, y, button, down != 0);
-            } else if (action == "resolution") {
-                unsigned width, height;
-                if (stream >> width >> height && width >= 320 && width <= 3840
-                    && height >= 200 && height <= 2160) {
-                    maxWidth = width;
-                    maxHeight = height;
-                }
-            } else if (action == "key") {
-                unsigned value, text;
-                if (stream >> value >> text) {
-                    // The app queues the character of a key such as Enter behind everything that is already
-                    // there. Text that follows it waits for the next round, or it would come first.
-                    if (text && translating) break;
-                    translating = translating || !text;
-                    key(value, text != 0);
-                }
-            }
+            while (count < 4 && stream >> values[count]) ++count;
             stream.close();
-            fs::remove(command, error);
+            const bool isKey = action == "key" && count == 2, text = values[1] != 0;
+            // The app queues the character of a key such as Enter behind everything that is already
+            // there. Text that follows it waits for the next round, or it would come first.
+            if (isKey && text && translating) break;
+            // Another program can hold the file for a moment. Acting on it now would do it twice.
+            if (!fs::remove(command, error)) break;
+            if (isKey) {
+                translating = translating || !text;
+                key(static_cast<unsigned>(values[0]), text);
+            } else if (action == "pointer" && count == 4) {
+                pointer(area, values[0], values[1], static_cast<unsigned>(values[2]), values[3] != 0);
+            } else if (action == "resolution" && count == 2 && values[0] >= 320 && values[0] <= 3840
+                       && values[1] >= 200 && values[1] <= 2160) {
+                maxWidth = static_cast<unsigned>(values[0]);
+                maxHeight = static_cast<unsigned>(values[1]);
+            }
         }
     }
 };
@@ -306,7 +359,7 @@ bool writeMessage(const fs::path &directory, const std::string &text, const std:
     return file.good() && MoveFileExW(pending.c_str(), (directory / name).c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
-void checkModeRequest(const fs::path &directory, const DISPLAYCONFIG_PATH_INFO &owned) {
+void checkModeRequest(const fs::path &directory, const DISPLAYCONFIG_PATH_INFO &owned, virtual_monitors::Mode &current) {
     const auto path = directory / L"mode.request";
     std::ifstream request(path);
     if (!request) return;
@@ -321,8 +374,18 @@ void checkModeRequest(const fs::path &directory, const DISPLAYCONFIG_PATH_INFO &
         mode.portrait = portrait == 1;
         MonitorLock lock;
         status = lock.acquired() ? virtual_monitors::setMode(owned, mode) : ERROR_BUSY;
+        if (status == ERROR_SUCCESS) current = mode;
     }
     writeMessage(directory, std::to_string(status), L"mode.result");
+}
+
+// Says which display is on. It stays open while the helper runs, so that cleanLeases can tell when one was killed.
+HANDLE markTarget(const fs::path &directory, const DISPLAYCONFIG_PATH_INFO &owned) {
+    DWORD written = 0;
+    const HANDLE file = CreateFileW((directory / L"target").c_str(), GENERIC_WRITE, FILE_SHARE_DELETE, nullptr,
+                                    CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file != INVALID_HANDLE_VALUE) WriteFile(file, &owned, sizeof(owned), &written, nullptr);
+    return file;
 }
 
 int lease(const fs::path &directory, DWORD parent) {
@@ -339,6 +402,7 @@ int lease(const fs::path &directory, DWORD parent) {
         CloseHandle(owner);
         return 1;
     }
+    const HANDLE target = markTarget(directory, owned);
     std::wstring name;
     for (int attempt = 0; attempt < 30; ++attempt) {
         name = virtual_monitors::sourceName(owned);
@@ -355,25 +419,117 @@ int lease(const fs::path &directory, DWORD parent) {
         }
         writeMessage(directory, modes, L"modes");
     }
-    if (!name.empty() && writeMessage(directory, displayId(name))) {
-        while (!fs::exists(directory / L"stop") && WaitForSingleObject(owner, 100) == WAIT_TIMEOUT) {
-            checkModeRequest(directory, owned);
+    std::error_code error;
+    const bool offered = !name.empty() && writeMessage(directory, displayId(name));
+    if (offered) {
+        const auto stop = directory / L"stop";
+        virtual_monitors::Mode mode{};
+        int missing = 0;
+        for (unsigned round = 1; !fs::exists(stop, error) && WaitForSingleObject(owner, 100) == WAIT_TIMEOUT; ++round) {
+            checkModeRequest(directory, owned, mode);
+            if (round % 10) continue;
+            // When a display is plugged in or wakes up, Windows returns to the displays it has saved. This one is
+            // never saved, so turn it on again once Windows is done.
+            missing = virtual_monitors::isActive(owned) ? 0 : missing + 1;
+            if (missing < 2) continue;
+            MonitorLock lock;
+            if (lock.acquired() && virtual_monitors::enable(owned, true) == ERROR_SUCCESS && mode.width) {
+                virtual_monitors::setMode(owned, mode);
+            }
         }
     } else {
         writeMessage(directory, "error " + std::to_string(ERROR_DEVICE_NOT_CONNECTED));
     }
-    {
+    // Windows refuses this while it is locked or asks for administrator rights, and for the only display.
+    // Giving up would leave the screen on the desktop, where nobody can see it.
+    for (;; Sleep(1000)) {
         MonitorLock lock;
         status = lock.acquired() ? virtual_monitors::disable(owned) : ERROR_BUSY;
+        if (status != ERROR_ACCESS_DENIED && status != ERROR_BUSY) break;
     }
-    if (status != ERROR_SUCCESS) writeMessage(directory, "error " + std::to_string(status));
+    if (status == ERROR_SUCCESS) {
+        // Before it is closed, because another helper can use the same display from now on.
+        fs::remove(directory / L"target", error);
+    } else {
+        writeMessage(directory, "error " + std::to_string(status));
+    }
+    CloseHandle(target);
+    // RayLiminal has nothing more to read here, and can be closed already.
+    if (status == ERROR_SUCCESS && offered) fs::remove_all(directory, error);
     CloseHandle(owner);
     return status == ERROR_SUCCESS ? 0 : 1;
 }
 
+// Turns off the displays of helpers that were killed, and removes their folders.
+int cleanLeases(const fs::path &folder) {
+    std::error_code error;
+    for (fs::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error)) {
+        const auto directory = entry->path();
+        if (directory.filename().wstring().rfind(L"windows-lease-", 0) != 0) continue;
+        std::error_code ignored;
+        DISPLAYCONFIG_PATH_INFO owned{};
+        DWORD size = 0;
+        // This fails while the helper still runs.
+        const HANDLE target = CreateFileW((directory / L"target").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        if (target == INVALID_HANDLE_VALUE) {
+            // One without the file turned nothing on, or has just started.
+            if (GetLastError() == ERROR_FILE_NOT_FOUND && fs::last_write_time(directory, ignored)
+                    < fs::file_time_type::clock::now() - std::chrono::hours(24)) fs::remove_all(directory, ignored);
+            continue;
+        }
+        const bool valid = ReadFile(target, &owned, sizeof(owned), &size, nullptr) && size == sizeof(owned);
+        CloseHandle(target);
+        MonitorLock lock;
+        const LONG status = !valid ? ERROR_SUCCESS : lock.acquired() ? virtual_monitors::disable(owned) : ERROR_BUSY;
+        // Windows gives its displays new numbers when it starts, and then none of them is on by itself.
+        if (status == ERROR_SUCCESS || status == ERROR_DEVICE_NOT_CONNECTED) fs::remove_all(directory, ignored);
+    }
+    return 0;
+}
+
+// Global shortcuts for RayLiminal. Each press of a letter with Ctrl, Alt and Shift writes that letter to the
+// output. One that another program uses is written once in lower case. Windows frees the keys when this ends.
+int shortcuts(DWORD parent, const std::wstring &letters) {
+    const HANDLE owner = OpenProcess(SYNCHRONIZE, FALSE, parent);
+    if (!owner) return 2;
+    bool connected = true;
+    const auto report = [&connected](wchar_t letter) {
+        const char byte = static_cast<char>(letter);
+        DWORD written = 0;
+        connected = connected && WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), &byte, 1, &written, nullptr);
+    };
+    constexpr int held = -1;
+    std::vector<int> failures(letters.size());
+    while (connected) {
+        bool complete = true;
+        for (size_t i = 0; i < letters.size(); ++i) {
+            if (failures[i] == held) continue;
+            if (RegisterHotKey(nullptr, static_cast<int>(i), MOD_CONTROL | MOD_ALT | MOD_SHIFT | MOD_NOREPEAT, letters[i])) {
+                failures[i] = held;
+                continue;
+            }
+            complete = false;
+            // The helper of the last view can still be closing, so the first failure says nothing.
+            if (++failures[i] == 2) report(std::towlower(letters[i]));
+        }
+        const auto wait = MsgWaitForMultipleObjects(1, &owner, FALSE, complete ? INFINITE : 1000, QS_ALLINPUT);
+        if (wait != WAIT_OBJECT_0 + 1 && wait != WAIT_TIMEOUT) break;
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
+            if (message.message != WM_HOTKEY || message.wParam >= letters.size()) continue;
+            // Only the process that gets the key may take the keyboard. Hiding everything does that in RayLiminal.
+            AllowSetForegroundWindow(parent);
+            report(letters[message.wParam]);
+        }
+    }
+    CloseHandle(owner);
+    return 0;
+}
+
 constexpr GUID displayClass = {0x4d36e968, 0xe325, 0x11ce, {0xbf,0xc1,0x08,0x00,0x2b,0xe1,0x03,0x18}};
 
-bool driverRegistered() {
+// A device without a driver is what an installation that failed halfway leaves.
+bool deviceRegistered(bool withDriver) {
     const auto devices = SetupDiGetClassDevsW(&displayClass, nullptr, nullptr, DIGCF_PRESENT);
     if (devices == INVALID_HANDLE_VALUE) return false;
     bool found = false;
@@ -382,7 +538,9 @@ bool driverRegistered() {
     for (DWORD index = 0; SetupDiEnumDeviceInfo(devices, index, &device); ++index) {
         wchar_t ids[512]{};
         if (SetupDiGetDeviceRegistryPropertyW(devices, &device, SPDRP_HARDWAREID, nullptr,
-            reinterpret_cast<BYTE *>(ids), sizeof(ids), nullptr) && _wcsicmp(ids, L"Root\\MttVDD") == 0) {
+            reinterpret_cast<BYTE *>(ids), sizeof(ids), nullptr) && _wcsicmp(ids, L"Root\\MttVDD") == 0
+            && (!withDriver || SetupDiGetDeviceRegistryPropertyW(devices, &device, SPDRP_DRIVER, nullptr,
+                reinterpret_cast<BYTE *>(ids), sizeof(ids), nullptr))) {
             found = true;
             break;
         }
@@ -392,7 +550,7 @@ bool driverRegistered() {
 }
 
 int registerDriver() {
-    if (driverRegistered()) return 0;
+    if (deviceRegistered(false)) return 0;
     static constexpr wchar_t hardwareId[] = L"Root\\MttVDD\0";
     const auto devices = SetupDiCreateDeviceInfoList(&displayClass, nullptr);
     if (devices == INVALID_HANDLE_VALUE) return 1;
@@ -407,14 +565,19 @@ int registerDriver() {
 }
 
 int parkDriver() {
-    MonitorLock lock;
-    if (!lock.acquired()) return 1;
-    virtual_monitors::Topology topology;
-    if (!topology.read(QDC_ONLY_ACTIVE_PATHS)) return 1;
-    std::erase_if(topology.paths, [](const auto &path) {
-        return virtual_monitors::isMttAdapter(path.targetInfo.adapterId);
-    });
-    return !topology.paths.empty() && topology.apply() == ERROR_SUCCESS ? 0 : 1;
+    LONG status = ERROR_SUCCESS;
+    // The new displays arrive one after another, and Windows extends the desktop onto each of them.
+    for (int attempt = 0; attempt < 10; ++attempt, Sleep(500)) {
+        MonitorLock lock;
+        virtual_monitors::Topology topology;
+        status = lock.acquired() ? topology.read(QDC_ONLY_ACTIVE_PATHS) : ERROR_BUSY;
+        if (status != ERROR_SUCCESS || !std::erase_if(topology.paths, [](const auto &path) {
+                return virtual_monitors::isMttAdapter(path.targetInfo.adapterId);
+            })) continue;
+        // Windows must remember this, or they are back after a restart.
+        status = topology.paths.empty() ? ERROR_BUSY : topology.apply(SDC_SAVE_TO_DATABASE);
+    }
+    return status == ERROR_SUCCESS ? 0 : 1;
 }
 
 int capture(const std::string &id, const fs::path &directory, DWORD parent, unsigned maxWidth,
@@ -429,7 +592,12 @@ int capture(const std::string &id, const fs::path &directory, DWORD parent, unsi
     const auto interval = std::chrono::microseconds(1000000 / fps);
     RECT area{};
     std::string displayKey;
-    while (WaitForSingleObject(owner, 0) == WAIT_TIMEOUT && !fs::exists(directory / L"stop")) {
+    int missing = 0;
+    std::error_code error;
+    const auto stop = directory / L"stop";
+    // Otherwise a wait takes up to 16 ms longer than asked, which is a whole frame.
+    timeBeginPeriod(1);
+    while (WaitForSingleObject(owner, 0) == WAIT_TIMEOUT && !fs::exists(stop, error)) {
         const auto start = Clock::now();
         if (start >= refresh) {
             const auto available = monitors();
@@ -437,7 +605,16 @@ int capture(const std::string &id, const fs::path &directory, DWORD parent, unsi
                 [&id, &displayKey](const Monitor &monitor) {
                     return displayKey.empty() ? displayId(monitor.name) == id : monitorKey(monitor.name) == displayKey;
                 });
-            if (found == available.end()) break;
+            if (found == available.end()) {
+                // A display can be away for a moment while Windows wakes up or another one is plugged in. Clicks on
+                // the last picture would reach whatever is there now.
+                if (displayKey.empty() || ++missing > 100) break;
+                input.release();
+                input.consume(directory, {}, maxWidth, maxHeight);
+                WaitForSingleObject(owner, 100);
+                continue;
+            }
+            missing = 0;
             if (displayKey.empty()) displayKey = monitorKey(found->name);
             area = found->area;
             refresh = start + std::chrono::milliseconds(500);
@@ -454,7 +631,9 @@ int capture(const std::string &id, const fs::path &directory, DWORD parent, unsi
         const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(start + interval - Clock::now());
         if (remaining.count() > 0) WaitForSingleObject(owner, static_cast<DWORD>(remaining.count()));
     }
+    input.release();
     CloseHandle(owner);
+    fs::remove_all(directory, error);
     return sequence ? 0 : 1;
 }
 }  // namespace
@@ -462,12 +641,14 @@ int capture(const std::string &id, const fs::path &directory, DWORD parent, unsi
 int wmain(int argc, wchar_t **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if (argc == 2 && std::wstring(argv[1]) == L"--monitors") return list();
-    if (argc == 2 && std::wstring(argv[1]) == L"--has-vdd") return driverRegistered() ? 0 : 1;
+    if (argc == 2 && std::wstring(argv[1]) == L"--has-vdd") return deviceRegistered(true) ? 0 : 1;
     if (argc == 2 && std::wstring(argv[1]) == L"--register-vdd") return registerDriver();
     if (argc == 2 && std::wstring(argv[1]) == L"--park-vdd") return parkDriver();
-    if (argc == 4 && std::wstring(argv[1]) == L"--lease-vdd") {
+    if (argc == 3 && std::wstring(argv[1]) == L"--clean-vdd") return cleanLeases(argv[2]);
+    if (argc == 4) {
         try {
-            return lease(fs::path(argv[2]), std::stoul(argv[3]));
+            if (std::wstring(argv[1]) == L"--lease-vdd") return lease(fs::path(argv[2]), std::stoul(argv[3]));
+            if (std::wstring(argv[1]) == L"--shortcuts") return shortcuts(std::stoul(argv[2]), argv[3]);
         } catch (const std::exception &) {
             return 2;
         }

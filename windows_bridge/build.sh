@@ -10,6 +10,6 @@ out="$(realpath -- "$out")"
     -lsetupapi -lhid -lws2_32 -o "$out/rayliminal-tracking.exe"
 "${MINGW_CXX:-x86_64-w64-mingw32-g++}" -std=c++20 -O2 -Wall -Wextra -Werror \
     -municode -static -s "$project_dir/windows_bridge/desktop_capture.cpp" \
-    -lgdi32 -luser32 -lcfgmgr32 -lsetupapi -o "$out/rayliminal-desktop.exe"
+    -lgdi32 -luser32 -lcfgmgr32 -lsetupapi -lwinmm -o "$out/rayliminal-desktop.exe"
 cp -- "$project_dir/windows_bridge/install-vdd.ps1" "$out/install-vdd.ps1"
 "${GODOT_BIN:-godot}" --headless --path "$project_dir" --export-release "Windows x86_64" "$out/RayLiminal.exe"

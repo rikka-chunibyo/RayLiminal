@@ -50,13 +50,15 @@ try {
         }
         $xml.Save($settings)
     }
-    & "$env:windir\System32\pnputil.exe" /add-driver (Join-Path $stage 'MttVDD.inf') /install
-    if ($LASTEXITCODE -notin 0,3010) { throw "PnPUtil returned $LASTEXITCODE." }
+    # There is no device to install it on yet. PnPUtil has an exit code for that, 259.
+    & "$env:windir\System32\pnputil.exe" /add-driver (Join-Path $stage 'MttVDD.inf')
+    if ($LASTEXITCODE -notin 0,259,3010) { throw "PnPUtil returned $LASTEXITCODE." }
     & $helper --register-vdd
     if ($LASTEXITCODE -ne 0) { throw 'Windows could not register the virtual display device.' }
     & "$env:windir\System32\pnputil.exe" /add-driver (Join-Path $stage 'MttVDD.inf') /install
     if ($LASTEXITCODE -eq 3010) { exit 2 }
-    if ($LASTEXITCODE -ne 0) { throw "PnPUtil returned $LASTEXITCODE." }
+    # 259 says that Windows has already installed the driver for the new device.
+    if ($LASTEXITCODE -notin 0,259) { throw "PnPUtil returned $LASTEXITCODE." }
     exit 0
 } catch {
     Write-Host $_.Exception.Message
@@ -70,7 +72,6 @@ try {
     $child = Start-Process -FilePath "$PSHOME\powershell.exe" -Verb RunAs -Wait -PassThru -ArgumentList '-NoProfile','-NonInteractive','-EncodedCommand',$encoded
     switch ($child.ExitCode) {
         0 {
-            Start-Sleep -Seconds 2
             & $helper --park-vdd
             $result = if ($LASTEXITCODE -eq 0) { 'Virtual display driver installed. Open Add screen on the workspace.' } else { 'Driver installed. Restart Windows if virtual screens are unavailable.' }
         }

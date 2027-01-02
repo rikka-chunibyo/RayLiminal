@@ -3,6 +3,9 @@ extends "res://displays/display_panels.gd"
 const NAVIGATION := {KEY_ENTER: 13, KEY_KP_ENTER: 13, KEY_BACKSPACE: 8, KEY_TAB: 9,
 	KEY_ESCAPE: 27, KEY_PAGEUP: 33, KEY_PAGEDOWN: 34, KEY_END: 35, KEY_HOME: 36,
 	KEY_LEFT: 37, KEY_UP: 38, KEY_RIGHT: 39, KEY_DOWN: 40, KEY_DELETE: 46}
+# These work with Ctrl, Alt and Shift while another app has the keyboard. Without Shift they would be AltGr, which
+# types characters such as [ and µ on many keyboards, and Windows keeps the Windows key for itself.
+const GLOBAL_KEYS := {"R": "recenter", "M": "maximize", "F": "follow", "H": "hide"}
 var output: Window
 var workers: Dictionary[int, Dictionary] = {}
 var request_number := 0
@@ -15,10 +18,13 @@ var install_button: Button
 var install_status: Label
 var leases: Dictionary[int, Dictionary] = {}
 var released: Array[Dictionary] = []
+var global_keys := {}
+var global_keys_wanted := false
 
 
 func prepare_setup() -> void:
 	clear_leftovers(OS.get_user_data_dir())
+	_clean_leases()
 	setup_controls = VBoxContainer.new()
 	var body := Shell.card(setup_controls, "Virtual screens", "screen_add")
 	_refresh_driver()
@@ -35,6 +41,14 @@ func prepare_setup() -> void:
 
 func _refresh_driver() -> void:
 	driver_ready = FileAccess.file_exists(_helper()) and OS.execute(_helper(), ["--has-vdd"], []) == 0
+
+
+## The display of a helper that was killed is still on. Its folder tells which one that is.
+func _clean_leases() -> void:
+	var folder := OS.get_user_data_dir()
+	if FileAccess.file_exists(_helper()) and Array(DirAccess.get_directories_at(folder)).any(
+			func(name: String) -> bool: return name.begins_with("windows-lease-")):
+		OS.create_process(_helper(), ["--clean-vdd", folder])
 
 
 func _install_driver() -> void:
@@ -107,17 +121,20 @@ func _poll_leases() -> void:
 					continue
 			_failed(id, tr("Could not create a virtual screen (%s). Use Capture existing display in Workspace tools.") % (result if not result.is_empty() else "timeout"))
 	for index in range(released.size() - 1, -1, -1):
-		var lease := released[index]
-		if not OS.is_process_running(lease.pid):
-			var path: String = lease.directory.path_join("result")
-			if FileAccess.file_exists(path):
-				var result := FileAccess.get_file_as_string(path).strip_edges()
-				if lease.report_release and result.begins_with("error "):
-					notice = tr("Windows could not remove the virtual screen (%s).") % result.trim_prefix("error ")
-			for file in DirAccess.get_files_at(lease.directory):
-				DirAccess.remove_absolute(lease.directory.path_join(file))
-			DirAccess.remove_absolute(lease.directory)
-			released.remove_at(index)
+		var helper := released[index]
+		if OS.is_process_running(helper.pid):
+			continue
+		released.remove_at(index)
+		# A helper that ended well has removed its folder already.
+		var path: String = helper.directory.path_join("result")
+		if helper.report_release and FileAccess.file_exists(path):
+			var result := FileAccess.get_file_as_string(path).strip_edges()
+			if result.begins_with("error "):
+				notice = tr("Windows could not remove the virtual screen (%s).") % result.trim_prefix("error ")
+		if FileAccess.file_exists(helper.directory.path_join("target")):
+			_clean_leases()
+		else:
+			_remove_folder(helper.directory)
 
 
 func _release_lease(id: int) -> void:
@@ -125,11 +142,16 @@ func _release_lease(id: int) -> void:
 		return
 	var lease := leases[id]
 	leases.erase(id)
-	var signal_file := FileAccess.open(lease.directory.path_join("stop"), FileAccess.WRITE)
+	_stop_helper(lease, not lease.pending)
+
+
+## The helper ends by itself, so that it can put everything back. Killing it could leave a mouse button down in an app.
+func _stop_helper(helper: Dictionary, report_release := false) -> void:
+	var signal_file := FileAccess.open(helper.directory.path_join("stop"), FileAccess.WRITE)
 	if signal_file != null:
 		signal_file.close()
-	lease.report_release = not lease.pending
-	released.append(lease)
+	helper.report_release = report_release
+	released.append(helper)
 
 
 func _helper() -> String:
@@ -171,7 +193,25 @@ func _monitors() -> Array:
 		notice = "Windows desktop capture helper is unavailable."
 		return []
 	var parsed: Variant = JSON.parse_string("".join(response))
-	return parsed if parsed is Array else []
+	return from_corner(parsed) if parsed is Array else []
+
+
+## Windows counts from the main display, Godot from the corner of the whole desktop. They differ once a display is to
+## the left of the main one or above it.
+static func from_corner(monitors: Array) -> Array:
+	var corner := Vector2i.ZERO
+	for monitor: Dictionary in monitors:
+		corner = corner.min(Vector2i(int(monitor.x), int(monitor.y)))
+	for monitor: Dictionary in monitors:
+		monitor.x -= corner.x
+		monitor.y -= corner.y
+	return monitors
+
+
+## Windows can give a display another number when one is plugged in or removed.
+static func _identity(monitor: Dictionary) -> String:
+	var key: String = monitor.get("key", "")
+	return key if not key.is_empty() else str(monitor.id)
 
 
 func _is_output_monitor(monitor: Dictionary, screen: int) -> bool:
@@ -213,7 +253,7 @@ func app_entries() -> Array:
 	for monitor: Dictionary in _monitors():
 		if is_output_active() and _is_output_monitor(monitor, output.current_screen):
 			continue
-		if workers.values().any(func(worker: Dictionary) -> bool: return worker.monitor == monitor.id):
+		if workers.values().any(func(worker: Dictionary) -> bool: return worker.monitor == _identity(monitor)):
 			continue
 		entries.append({"id": monitor.id, "virtual": monitor.get("virtual", false), "label": "%s · %d × %d" % [
 			monitor.id, monitor.width, monitor.height]})
@@ -227,7 +267,7 @@ func prepare_output(screen: int) -> void:
 			continue
 		# Moving the output onto a captured screen would capture RayLiminal itself.
 		for id: int in workers.keys():
-			if workers[id].monitor == monitor.id:
+			if workers[id].monitor == _identity(monitor):
 				_remove_screen(id)
 
 
@@ -278,7 +318,7 @@ func _launch_capture(id: int, app: String) -> void:
 		_failed(id, "Could not start Windows desktop capture.")
 		return
 	notice = ""
-	workers[id] = {"pid": pid, "directory": directory, "monitor": app, "size": Vector2i(int(monitor.width), int(monitor.height)), "sequence": 0,
+	workers[id] = {"pid": pid, "directory": directory, "monitor": _identity(monitor), "size": Vector2i(int(monitor.width), int(monitor.height)), "sequence": 0,
 		"last_frame": Time.get_ticks_msec()}
 
 
@@ -295,6 +335,7 @@ func _process(_delta: float) -> void:
 			else "The virtual display driver could not be installed.")
 		DirAccess.remove_absolute(install_result)
 	_poll_leases()
+	_poll_global_keys()
 	for id: int in workers.keys():
 		var worker := workers[id]
 		var file := FileAccess.open(worker.directory.path_join("frame.rgba"), FileAccess.READ)
@@ -321,12 +362,8 @@ func stop_app_panel(id: int) -> void:
 		return
 	var worker := workers[id]
 	workers.erase(id)
-	if OS.is_process_running(worker.pid):
-		OS.kill(worker.pid)
+	_stop_helper(worker)
 	_release_lease(id)
-	for filename in DirAccess.get_files_at(worker.directory):
-		DirAccess.remove_absolute(worker.directory.path_join(filename))
-	DirAccess.remove_absolute(worker.directory)
 	if captured.has(id):
 		restore_texture(id)
 
@@ -338,6 +375,38 @@ func _exit_tree() -> void:
 		stop_app_panel(id)
 	for id in leases.keys():
 		_release_lease(id)
+	_stop_global_keys()
+
+
+func _poll_global_keys() -> void:
+	if is_output_active() != global_keys_wanted:
+		global_keys_wanted = is_output_active()
+		if not global_keys_wanted:
+			_stop_global_keys()
+		elif FileAccess.file_exists(_helper()):
+			global_keys = OS.execute_with_pipe(_helper(),
+				["--shortcuts", str(OS.get_process_id()), "".join(GLOBAL_KEYS.keys())], false)
+	if global_keys.is_empty():
+		return
+	if not OS.is_process_running(global_keys.pid):
+		global_keys = {}
+		return
+	var taken := PackedStringArray()
+	# One byte for each press. Reading more than there is could wait for the next one.
+	for letter: String in global_keys.stdio.get_buffer(global_keys.stdio.get_length()).get_string_from_ascii():
+		if GLOBAL_KEYS.has(letter):
+			workspace_action.emit(GLOBAL_KEYS[letter], panel_ids.find(panel_index.call()))
+		else:
+			taken.append("Ctrl+Alt+Shift+" + letter.to_upper())
+	if not taken.is_empty():
+		notice = tr("Another program already uses %s.") % ", ".join(taken)
+
+
+## Windows frees the keys as soon as the process is gone.
+func _stop_global_keys() -> void:
+	if not global_keys.is_empty():
+		OS.kill(global_keys.pid)
+		global_keys = {}
 
 
 func owns_screen_mode(id: int) -> bool:
@@ -464,7 +533,9 @@ func output_pointer(hit: Vector3, button: int, pressed: bool) -> void:
 
 func send_key(event: InputEventKey, _from_output := false) -> bool:
 	var id: int = panel_index.call()
-	if not workers.has(id) or not event.pressed or event.ctrl_pressed or event.alt_pressed or event.meta_pressed:
+	# AltGr arrives as Ctrl and Alt together, for example for @ on a German keyboard.
+	var types := event.unicode >= 32 and event.ctrl_pressed and event.alt_pressed
+	if not workers.has(id) or not event.pressed or event.meta_pressed or (not types and (event.ctrl_pressed or event.alt_pressed)):
 		return false
 	var worker := workers[id]
 	if event.unicode >= 32:

@@ -106,7 +106,13 @@ void stream(SOCKET socket) {
     auto next_scan = GetTickCount64();
     ULONGLONG next_status = 0;
     bool stopping = false;
-    while (!stopping && GetTickCount64() < deadline) {
+    auto last_round = GetTickCount64();
+    while (!stopping) {
+        const auto round = GetTickCount64();
+        // A round this long means that the computer slept. RayLiminal slept too and could not send its signal.
+        if (round - last_round > 3000) deadline = round + 3500;
+        last_round = round;
+        if (round >= deadline) break;
         BYTE signal;
         for (int index = 0; index < 32 && recv(socket, reinterpret_cast<char*>(&signal), 1, 0) == 1; ++index) {
             if (signal == 0xff) {
