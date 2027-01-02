@@ -34,7 +34,8 @@ var placement_pid := 0
 var pending_placement := ""
 var screen_topology: Array[Rect2i] = []
 var physical_connectors: Dictionary = {}
-var connectors_stale := false
+var connector_query: Thread
+var queried_topology: Array[Rect2i] = []
 var connector_failures := 0
 
 var status := Label.new()
@@ -69,6 +70,8 @@ var active: Array = []
 var desktop_windows: Array = []
 var desktop_monitors: Array = []
 var failed_launches: Array = []
+# Screens that the worker was never asked for.
+var refused_launches: Array[int] = []
 var spatial_input_tick := 0
 var last_interaction_stamp := 0
 var native_pointer_active := false
@@ -275,11 +278,16 @@ func _check_dependencies() -> bool:
 	return missing_dependencies.is_empty() and dependency_problem.is_empty()
 
 
+## Python looks in the current folder first, where any base64.py would be taken for its own. The option -I
+## would also hide packages of the user that the helpers can use, and then report them as missing.
+static func python_bootstrap(source: String) -> String:
+	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
+	return "import sys; sys.path = [p for p in sys.path if p]; import base64; exec(base64.b64decode('%s'))" % encoded
+
+
 func _query_helper(source: String, option: String) -> Variant:
 	var output: Array = []
-	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
-	var bootstrap := "import base64; exec(base64.b64decode('%s'))" % encoded
-	var code := OS.execute("python3", PackedStringArray(["-W", "ignore", "-c", bootstrap, option]), output)
+	var code := OS.execute("python3", PackedStringArray(["-W", "ignore", "-c", python_bootstrap(source), option]), output)
 	var report := JSON.new()
 	if code in [0, 1] and not output.is_empty() and report.parse(str(output[0])) == OK:
 		return report.data
@@ -425,8 +433,7 @@ func _present() -> void:
 		return
 	var target: int = screens.get_item_metadata(selection[0])
 	var original := screen_topology.duplicate()
-	_refresh_output_topology()
-	if original != screen_topology or not _can_present(target):
+	if not _refresh_output_topology() or original != screen_topology or not _can_present(target):
 		_list_screens()
 		return
 	if _needs_kwin_placement() or target != get_window().current_screen:
@@ -489,10 +496,11 @@ func _restore_output() -> void:
 	if spatial_output.visible:
 		var candidates := matching_outputs(screen_topology, physical_connectors, presented_connector,
 			presented_screen.size, -1, presented_screen)
-		if candidates.size() == 1:
+		var kept := output_to_keep(screen_topology, candidates, presented_screen)
+		if kept >= 0:
 			# Wayland reports screen zero regardless of where KWin placed the window.
-			if screen_topology[candidates[0]] != presented_screen:
-				_present_screen(candidates[0])
+			if screen_topology[kept] != presented_screen:
+				_present_screen(kept)
 		else:
 			spatial_output.stop(false)
 			published_input_side.clear()
@@ -512,31 +520,43 @@ func _refresh_output_topology() -> bool:
 	var next: Array[Rect2i] = []
 	for index in range(DisplayServer.get_screen_count()):
 		next.append(_screen_area(index))
-	if next == screen_topology and not connectors_stale:
-		return true
-	screen_topology = next
-	connectors_stale = false
 	if not managed_desktop:
+		screen_topology = next
 		physical_connectors.clear()
 		return true
-	var report: Variant = _query_connectors()
-	if report is Dictionary:
-		connector_failures = 0
-		physical_connectors = classify_connectors(report.get("outputs", []))
+	# The places and the names change together. Until then, the last known ones stay.
+	if connector_query != null:
+		if connector_query.is_alive():
+			return false
+		var report: Variant = connector_query.wait_to_finish()
+		connector_query = null
+		# If the displays changed again in the meantime, the answer may be outdated.
+		if next == queried_topology:
+			if report is Dictionary:
+				connector_failures = 0
+				physical_connectors = classify_connectors(report.get("outputs", []))
+				screen_topology = next
+				return true
+			# The query can fail while KDE changes its displays. Without the tool at all, match by size instead.
+			connector_failures += 1
+			if connector_failures >= 5:
+				connector_failures = 0
+				physical_connectors.clear()
+				screen_topology = next
+				return true
+	elif next == screen_topology:
 		return true
-	# The query can fail while KDE changes its displays. Without the tool at all, match by size instead.
-	connector_failures += 1
-	if connector_failures < 5:
-		connectors_stale = true
-		return false
-	connector_failures = 0
-	physical_connectors.clear()
-	return true
+	# Waiting for the tool here would freeze the picture in the glasses.
+	queried_topology = next
+	connector_query = Thread.new()
+	if connector_query.start(_query_connectors) != OK:
+		connector_query = null
+	return false
 
 
 func _query_connectors() -> Variant:
 	var response: Array = []
-	if OS.execute("kscreen-doctor", ["-j"], response) != 0:
+	if OS.execute("timeout", ["-k", "1", "3", "kscreen-doctor", "-j"], response) != 0:
 		return null
 	var parser := JSON.new()
 	return parser.data if parser.parse("".join(response)) == OK else null
@@ -586,6 +606,14 @@ static func matching_outputs(topology: Array[Rect2i], connectors: Dictionary, co
 		elif area.size == size:
 			candidates.append(screen)
 	return candidates
+
+
+## Where the open view belongs now, or -1 if its display is gone. Mirrored displays share one place, so both match.
+static func output_to_keep(topology: Array[Rect2i], candidates: Array[int], shown: Rect2i) -> int:
+	for screen in candidates:
+		if topology[screen] == shown:
+			return screen
+	return candidates[0] if not candidates.is_empty() else -1
 
 
 func _screen_area(screen: int) -> Rect2i:
@@ -653,8 +681,11 @@ func _finish_app_query() -> void:
 
 func _exit_tree() -> void:
 	_finish_app_query()
-	if pointer_query != null:
-		pointer_query.wait_to_finish()
+	for query in [pointer_query, connector_query]:
+		if query != null:
+			query.wait_to_finish()
+	pointer_query = null
+	connector_query = null
 
 
 func app_entries() -> Array:
@@ -740,6 +771,7 @@ func launch_app_panel(id: int, app: String) -> void:
 		"preauthorize": output_preferences.get_value("linux", "preauthorize", false) == true}
 	if app == SCREEN and managed_desktop and not (missing_dependencies.is_empty() and dependency_problem.is_empty()):
 		status.text = "Open Setup and install the required components first."
+		refused_launches.append(id)
 	elif managed_desktop or app != SCREEN or pid > 0 or _check_dependencies():
 		if managed_desktop:
 			var socket_path := _open_gpu_receiver(id)
@@ -747,6 +779,7 @@ func launch_app_panel(id: int, app: String) -> void:
 				capture["gpu_socket"] = socket_path
 		if not _command("launch", id, capture):
 			_close_gpu_receiver(id)
+			refused_launches.append(id)
 
 
 func _gpu_extension_path() -> String:
@@ -814,11 +847,12 @@ func high_rate_note() -> String:
 
 
 func has_launch_failed(id: int) -> bool:
-	return pid <= 0 or id in failed_launches
+	return pid <= 0 or id in failed_launches or id in refused_launches
 
 
 func stop_app_panel(id: int) -> void:
 	_close_gpu_receiver(id)
+	refused_launches.erase(id)
 	if pid > 0 and id >= 0:
 		_command("stop", id)
 
@@ -866,9 +900,11 @@ func pointer_input(hit: Vector3, button: int, pressed: bool) -> void:
 func send_key(event: InputEventKey, _from_output := false) -> bool:
 	var index: int = panel_index.call()
 	if vr_input and index in desktop_monitors and not (event.ctrl_pressed or event.alt_pressed or event.meta_pressed):
+		# The numbers of X11 match Unicode only up to 0xff. All other characters start at 0x01000000.
+		var character := event.unicode + (0x01000000 if event.unicode > 0xff else 0)
 		var value: int = {KEY_BACKSPACE: 0xff08, KEY_TAB: 0xff09, KEY_ENTER: 0xff0d,
 			KEY_ESCAPE: 0xff1b, KEY_LEFT: 0xff51, KEY_UP: 0xff52, KEY_RIGHT: 0xff53,
-			KEY_DOWN: 0xff54, KEY_DELETE: 0xffff}.get(event.keycode, event.unicode)
+			KEY_DOWN: 0xff54, KEY_DELETE: 0xffff}.get(event.keycode, character)
 		if value > 0:
 			_command("portal_key", index, {"keysym": value})
 			return true

@@ -226,6 +226,37 @@ class PermissionTests(unittest.TestCase):
         self.assertEqual(owner(""), "")
 
 
+class WorkerTests(unittest.TestCase):
+    def helper(self, parents):
+        """A helper of worker 42. parents are the parent processes it finds, one for each look."""
+        timers = []
+        portal = FakePortal(None)
+        portal.glib = types.SimpleNamespace(SOURCE_CONTINUE=True, SOURCE_REMOVE=False,
+                                            timeout_add_seconds=lambda _seconds, call: timers.append(call))
+        with patch.object(desktop_window.os, "getppid", side_effect=parents):
+            portal.end_with(42)
+            looks = [timers[0]() for _ in parents[1:]]
+        return portal, timers, looks
+
+    def test_a_helper_ends_when_its_worker_is_gone(self):
+        portal, _, looks = self.helper([42, 42, 1])
+        self.assertEqual((looks, portal.cancelled), ([True, False], True))
+
+    def test_a_helper_ends_when_its_worker_was_gone_before_it_started(self):
+        portal, timers, _ = self.helper([1])
+        self.assertEqual((timers, portal.cancelled), ([], True))
+
+
+class KeysymTests(unittest.TestCase):
+    def test_characters_get_the_number_from_the_keyboard_layout(self):
+        convert = types.SimpleNamespace(xkb_utf32_to_keysym=unittest.mock.Mock(side_effect=lambda code: {0x44F: 0x6D1}.get(code, 0)))
+        with patch.object(desktop_window.ctypes, "CDLL", return_value=convert):
+            for sent, used in ((0x61, 0x61), (0xFF0D, 0xFF0D), (0x0100044F, 0x6D1), (0x01000999, 0x01000999)):
+                self.assertEqual(desktop_window.keymap_keysym(sent), used)
+        with patch.object(desktop_window.ctypes, "CDLL", side_effect=OSError):
+            self.assertEqual(desktop_window.keymap_keysym(0x0100044F), 0x0100044F)
+
+
 class CaptureRequestTests(unittest.TestCase):
     def test_new_pointer_input_survives_processing_the_previous_input(self):
         from panel_host import take_json_request
@@ -341,6 +372,27 @@ class CaptureTests(unittest.TestCase):
             self.assertEqual((folder / "panel-0.rgba").read_bytes(),
                              desktop_window.FRAME_HEADER.pack(1, *self.size, *self.size) + self.pixels)
             self.assertFalse((folder / "gpu-ready").exists())
+
+    def test_gpu_capture_ends_when_the_monitor_changes_in_the_kde_settings(self):
+        answers = []
+
+        def gpu_stream(portal, *_args, stop_when, **_options):
+            landscape, portrait = (1920, 1080), (1080, 1920)
+            for pixels, now in ((None, 0), (landscape, 1), ((1921, 1080), 5), (portrait, 6), (landscape, 6.1),
+                                (portrait, 8), (portrait, 8.3), (portrait, 8.6)):
+                monitor.return_value.pixels = pixels
+                with patch.object(desktop_window.time, "monotonic", return_value=now):
+                    answers.append(stop_when())
+            portal.cancelled = True
+
+        with (tempfile.TemporaryDirectory() as name, patch("kwin_workspace.Workspace") as workspace,
+              patch("desktop_window.VirtualMonitor") as monitor, patch("gpu_capture.stream", gpu_stream),
+              patch.object(desktop_window.sys, "stderr")):
+            workspace.return_value.new_output.return_value = "Virtual-virtual-xdp-kde-RayLiminal1"
+            monitor.return_value.pixels = None
+            with self.assertRaises(IndexError):  # The CPU pipeline that capture() checks was never made.
+                self.capture(Path(name), lambda _portal: False, screen=True, gpu_socket="renderer.sock")
+        self.assertEqual(answers, [False] * 7 + [True])  # Rounding and a brief change do not count.
 
     def test_restart_reconnects_to_the_same_portal_node_and_keeps_the_monitor(self):
         with tempfile.TemporaryDirectory() as name:

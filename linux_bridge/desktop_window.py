@@ -2,6 +2,7 @@
 """Capture one user-selected desktop window through the ScreenCast portal."""
 
 import argparse
+import ctypes
 import json
 import math
 import os
@@ -26,6 +27,8 @@ VIRTUAL_SOURCE = 4
 POINTER_DEVICE = 2
 KEYBOARD_DEVICE = 1
 CURSOR_EMBEDDED = 2
+UNICODE_KEYSYM = 0x01000000
+SETTLE_SECONDS = 0.5
 FRAME_HEADER = struct.Struct("<IIIII")
 PERSIST_UNTIL_REVOKED = 2
 PERMISSION_BUS = "org.freedesktop.impl.portal.PermissionStore"
@@ -95,6 +98,18 @@ def revoke_screen_permissions(gio, glib):
                              (PERMISSION_TABLE, PERMISSION_RESOURCE, owner))
 
 
+def keymap_keysym(keysym):
+    """KDE looks for the exact number in the keyboard layout, where most letters have an older one than Unicode's."""
+    if keysym <= UNICODE_KEYSYM:
+        return keysym
+    try:
+        convert = ctypes.CDLL("libxkbcommon.so.0").xkb_utf32_to_keysym
+    except (OSError, AttributeError):
+        return keysym
+    convert.argtypes, convert.restype = (ctypes.c_uint32,), ctypes.c_uint32
+    return convert(keysym - UNICODE_KEYSYM) or keysym
+
+
 class SavedPermission:
     """Keep the portal's single-use restore token between sessions."""
 
@@ -157,6 +172,17 @@ class ScreenCast:
         if self.waiter:
             self.waiter.quit()
         return self.glib.SOURCE_REMOVE
+
+    def end_with(self, worker):
+        """Stop when the process that started this helper is gone. If that was killed, it could not tell us."""
+        def check():
+            # Not the parent at our start: it can already be another one.
+            if os.getppid() == worker:
+                return self.glib.SOURCE_CONTINUE
+            return self.cancel(None)
+
+        if check():
+            self.glib.timeout_add_seconds(1, check)
 
     def call(self, interface, method, parameters, signature=None, path=OBJECT):
         value_type = self.glib.VariantType.new(signature) if signature else None
@@ -302,7 +328,7 @@ class ScreenCast:
         if request["action"] == "portal_key":
             if not self.devices & KEYBOARD_DEVICE:
                 return
-            keysym = int(request["keysym"])
+            keysym = keymap_keysym(int(request["keysym"]))
             for state in (1, 0):
                 self.call(REMOTE_DESKTOP, "NotifyKeyboardKeysym", variant("(oa{sv}iu)", (*args, keysym, state)))
             return
@@ -651,7 +677,21 @@ def capture(portal, gst, directory, width, height, screen=False, fps=60, frame_p
                     write_status(directory, "Capture restarted.")
                     restarting = False
 
+            size = monitor and monitor.pixels
+            changed_at = None
+
             def mode_changed():
+                nonlocal size, changed_at
+                size = size or (monitor and monitor.pixels)
+                # A new scale can round the size by a pixel or two, and KWin reports the two one after the other.
+                if size and any(abs(now - before) > 2 for now, before in zip(monitor.pixels, size)):
+                    changed_at = changed_at or time.monotonic()
+                    if time.monotonic() - changed_at > SETTLE_SECONDS:
+                        # Turned in KDE's own settings. KWin may send no more pictures on this connection.
+                        print("Switching to CPU capture because the monitor changed.", file=sys.stderr)
+                        return True
+                else:
+                    changed_at = None
                 for filename in ("turn.json", "resolution.json"):
                     if (directory / filename).exists():
                         print(f"Switching to CPU capture to apply {filename}.", file=sys.stderr)
@@ -994,6 +1034,7 @@ def main():
     parser.add_argument("--place-presentation", type=Path)
     parser.add_argument("--output-name", default="")
     parser.add_argument("--parent", type=int, default=0)
+    parser.add_argument("--worker", type=int, default=0, help="end when this parent process is gone")
     parser.add_argument("directory", nargs="?", type=Path)
     parser.add_argument("width", nargs="?", type=int)
     parser.add_argument("height", nargs="?", type=int)
@@ -1026,6 +1067,8 @@ def main():
             load_bindings()
         elif args.release_shortcut:
             portal = ScreenCast(gio, glib)
+            if args.worker:
+                portal.end_with(args.worker)
             run_shortcuts(portal, args.release_shortcut, args.parent)
         elif args.gpu_socket and args.directory is None:
             if args.interactive:
@@ -1039,6 +1082,8 @@ def main():
                 parser.error("directory, width and height are required")
             permission = SavedPermission(args.permission) if args.permission else None
             portal = ScreenCast(gio, glib, args.interactive, args.monitor, permission, args.parent_window)
+            if args.worker:
+                portal.end_with(args.worker)
             if args.interactive and args.preauthorize and permission is not None:
                 try:
                     authorize_screen(gio, glib, permission.owner)

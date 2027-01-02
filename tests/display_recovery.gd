@@ -15,9 +15,20 @@ class OfflineWindowsDisplays extends WindowsDisplays:
 
 class FlakyLinuxDisplays extends LinuxDisplays:
 	var report: Variant = null
+	var answers: Semaphore
 
 	func _query_connectors() -> Variant:
+		if answers != null:
+			answers.wait()
 		return report
+
+	## Ask, and use the answer as soon as it is there.
+	func refresh() -> bool:
+		if connector_query == null and _refresh_output_topology():
+			return true
+		while connector_query.is_alive():
+			OS.delay_msec(1)
+		return _refresh_output_topology()
 
 
 class Bridge:
@@ -106,22 +117,69 @@ func test_failed_connector_query() -> bool:
 	displays.physical_connectors = known.duplicate()
 	displays.screen_topology = [Rect2i(9, 9, 9, 9)]
 	# One failed query keeps the known connectors and is tried again on the same topology.
-	var passed := not displays._refresh_output_topology() and displays.physical_connectors == known
+	var passed := not displays.refresh() and displays.physical_connectors == known
 	displays.report = {"outputs": [{"enabled": true, "name": "HDMI-1", "pos": {"x": 0, "y": 0}}]}
-	passed = passed and displays._refresh_output_topology() and displays.physical_connectors.values() == ["HDMI-1"]
+	passed = passed and displays.refresh() and displays.physical_connectors.values() == ["HDMI-1"]
 	# Without the tool, stop asking and fall back to the screen size.
 	displays.report = null
 	displays.screen_topology = [Rect2i(9, 9, 9, 9)]
 	for attempt in 4:
-		passed = passed and not displays._refresh_output_topology()
-	passed = passed and displays._refresh_output_topology() and displays.physical_connectors.is_empty()
+		passed = passed and not displays.refresh()
+	passed = passed and displays.refresh() and displays.physical_connectors.is_empty()
 	displays.free()
 	return passed
+
+
+func test_slow_connector_query() -> bool:
+	var displays := FlakyLinuxDisplays.new()
+	displays.managed_desktop = true
+	displays.answers = Semaphore.new()
+	displays.report = {"outputs": [{"enabled": true, "name": "HDMI-1", "pos": {"x": 0, "y": 0}}]}
+	var known := {Vector2i(1920, 0): "DP-1"}
+	var places: Array[Rect2i] = [Rect2i(9, 9, 9, 9)]
+	displays.physical_connectors = known.duplicate()
+	displays.screen_topology = places.duplicate()
+	# The query does not hold up the picture, and the known displays stay until it ends.
+	var passed := true
+	for attempt in 3:
+		passed = passed and not displays._refresh_output_topology() and displays.connector_query.is_alive()
+	passed = passed and displays.physical_connectors == known and displays.screen_topology == places
+	# An answer about displays that have changed again is not used.
+	displays.queried_topology = places.duplicate()
+	displays.answers.post()
+	passed = passed and not displays.refresh() and displays.physical_connectors == known
+	displays.answers.post()
+	passed = passed and displays.refresh() and displays.physical_connectors.values() == ["HDMI-1"]
+	# Closing RayLiminal waits for a query that still runs.
+	displays.screen_topology = places
+	passed = passed and not displays._refresh_output_topology() and displays.connector_query.is_alive()
+	displays.answers.post()
+	displays._exit_tree()
+	passed = passed and displays.connector_query == null
+	displays.free()
+	return passed
+
+
+func test_mirrored_displays() -> bool:
+	var area := Rect2i(0, 0, 1920, 1080)
+	var larger := Rect2i(0, 0, 2560, 1440)
+	return (LinuxDisplays.output_to_keep([area, area], [0, 1], area) == 0
+		and LinuxDisplays.output_to_keep([larger, larger], [0, 1], area) == 0
+		and LinuxDisplays.output_to_keep([area, larger], [1], area) == 1
+		and LinuxDisplays.output_to_keep([area], [], area) == -1)
 
 
 func run() -> void:
 	if not test_failed_connector_query():
 		push_error("A failed display query must keep the known connectors and be tried again.")
+		quit(1)
+		return
+	if not test_slow_connector_query():
+		push_error("A slow display query must not hold up the app or outlive it.")
+		quit(1)
+		return
+	if not test_mirrored_displays():
+		push_error("The view must stay open on mirrored displays, and close when its display is gone.")
 		quit(1)
 		return
 	if not await test_disconnected_windows_leases():

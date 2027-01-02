@@ -4,6 +4,7 @@
 import argparse
 import ctypes as C
 from configparser import ConfigParser, Error as ConfigError
+import fcntl
 import json
 import os
 import re
@@ -32,6 +33,8 @@ XTEST_LIBRARY = "libXtst.so.6"
 DESKTOP_WINDOW_ID = "rayliminal:desktop-window"
 DESKTOP_MONITOR_ID = "rayliminal:desktop-monitor"
 SCREEN_ID = "rayliminal:screen"
+# How long to wait for the worker of a RayLiminal that was just closed.
+CLEANUP_SECONDS = 5
 OPENBOX_CONFIG = """<openbox_config xmlns="http://openbox.org/3.4/rc">
   <focus><focusNew>yes</focusNew></focus>
   <desktops><number>1</number></desktops>
@@ -116,6 +119,14 @@ class X11:
         self.focus = declare(xlib, "XSetInputFocus", integer, ptr, ulong, integer, ulong)
         self.pointer = declare(xlib, "XQueryPointer", integer, ptr, ulong, C.POINTER(ulong), C.POINTER(ulong),
                                *([C.POINTER(integer)] * 4), C.POINTER(C.c_uint))
+        self.keep_running = None
+        if hasattr(xlib, "XSetIOErrorExitHandler"):
+            # When a server is gone, Xlib ends this whole process, and with it every other screen. The first
+            # handler replaces the one that exits, the second the exit after it. libX11 before 1.7 has no second.
+            self.server_lost = C.CFUNCTYPE(integer, ptr)(lambda _display: 0)
+            declare(xlib, "XSetIOErrorHandler", ptr, type(self.server_lost))(self.server_lost)
+            self.stay = C.CFUNCTYPE(None, ptr, ptr)(lambda _display, _data: None)
+            self.keep_running = declare(xlib, "XSetIOErrorExitHandler", None, ptr, type(self.stay), ptr)
 
 
 def take_json_request(path):
@@ -329,6 +340,8 @@ class Panel:
                     os.environ["XAUTHORITY"] = original
             if not self.connection:
                 raise RuntimeError("Could not open the private X11 display.")
+            if x11.keep_running:
+                x11.keep_running(self.connection, x11.stay, None)
             self.root = x11.root(self.connection)
             self.wm = self.start_window_manager()
         except Exception:
@@ -526,7 +539,7 @@ class Panel:
             if self.server.poll() is None:
                 self.x11.close(self.connection)
             else:
-                # XCloseDisplay talks to the server. Xlib ends this whole process, and with it
+                # XCloseDisplay talks to the server. An older Xlib ends this whole process, and with it
                 # every other panel, when that server is gone.
                 os.close(self.x11.socket(self.connection))
             self.connection = None
@@ -602,7 +615,7 @@ class DesktopCapture:
         helper = Path(__file__).with_name("desktop_window.py")
         # Its error output is shown to the user, so keep warnings for developers out of it.
         command = [sys.executable, "-W", "ignore", str(helper), str(directory), str(size[0]), str(size[1]),
-                   "--fps", str(fps), "--frame", str(self.frame_path)]
+                   "--fps", str(fps), "--frame", str(self.frame_path), "--worker", str(os.getpid())]
         if monitor:
             command.append("--monitor")
         if gpu_socket:
@@ -650,6 +663,28 @@ def frame_directory(instance):
     return instance
 
 
+def wait_for_last_worker(keep_waiting):
+    """Return the file that this worker keeps locked while it runs.
+
+    The last one can still be closing its screens. KDE knows them and the shortcuts by the same names as ours.
+    """
+    path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"rayliminal-worker-{os.getuid()}.lock"
+    try:
+        lock = open(path, "w")
+    except OSError:
+        return None
+    deadline = time.monotonic() + CLEANUP_SECONDS
+    while keep_waiting() and time.monotonic() < deadline:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.05)
+        except OSError:
+            break
+    return lock
+
+
 def display_status(template, *args):
     return {"message": template % args if args else template,
             "message_template": template, "message_args": args}
@@ -680,13 +715,16 @@ def main(instance, parent):
             helper = Path(__file__).with_name("desktop_window.py")
             with (instance / "release.log").open("wb") as log:
                 release_helper = subprocess.Popen(
-                    [sys.executable, str(helper), "--release-shortcut", str(instance), "--parent", str(parent)],
+                    [sys.executable, str(helper), "--release-shortcut", str(instance), "--parent", str(parent),
+                     "--worker", str(os.getpid())],
                     stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                 )
 
     signal.signal(signal.SIGTERM, stop)
-    tick = time.monotonic()
+    lock = None
     try:
+        lock = wait_for_last_worker(lambda: not quitting and os.getppid() == parent)
+        tick = time.monotonic()
         while not quitting and os.getppid() == parent:
             if release_request.exists():
                 release_request.unlink(missing_ok=True)
@@ -695,6 +733,8 @@ def main(instance, parent):
                         slot.close()
                         del slots[index]
                         slot.frame_path.unlink(missing_ok=True)
+                        # One that was still opening must not keep the app waiting for it.
+                        failed.add(index)
                 last_status = display_status("Screens removed. Your apps are still open.")
             if pointer_move.exists():
                 try:
@@ -815,7 +855,8 @@ def main(instance, parent):
                 try:
                     if isinstance(panel, DesktopCapture):
                         if panel.process.poll() is not None:
-                            details = recent_log(panel.directory / "capture.log")
+                            # Without an error, the log only tells how the capture went.
+                            details = recent_log(panel.directory / "capture.log") if panel.process.returncode else ""
                             failure = display_status(details or "Desktop window sharing ended.")
                         elif not panel.ready and (panel.frame_path.exists() or (panel.directory / "gpu-ready").exists()):
                             panel.ready = not panel.managed or (panel.directory / "managed-ready").exists()
@@ -870,12 +911,7 @@ def main(instance, parent):
             tick = max(tick + 1 / rate, time.monotonic())
             time.sleep(max(0.0, tick - time.monotonic()))
     finally:
-        for panel in slots.values():
-            try:
-                panel.close()
-            except Exception as error:
-                # The other screens and the folders below still have to go.
-                print(f"Could not close a screen: {error}", file=sys.stderr)
+        # Before the screens, which can take long. Its KWin scripts have the same names as those of the next worker.
         if release_helper is not None and release_helper.poll() is None:
             release_helper.terminate()
             try:
@@ -883,8 +919,16 @@ def main(instance, parent):
             except subprocess.TimeoutExpired:
                 release_helper.kill()
                 release_helper.wait()
+        for panel in slots.values():
+            try:
+                panel.close()
+            except Exception as error:
+                # The other screens and the folders below still have to go.
+                print(f"Could not close a screen: {error}", file=sys.stderr)
         shutil.rmtree(instance, ignore_errors=True)
         shutil.rmtree(frames, ignore_errors=True)
+        if lock is not None:
+            lock.close()
 
 
 def has_ended(child):
