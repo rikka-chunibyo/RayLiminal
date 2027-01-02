@@ -9,6 +9,7 @@ const HELPER := "res://linux_bridge/panel_host.py"
 const GPU_HELPER := "res://linux_bridge/gpu_capture.py"
 const WINDOW_HELPER := "res://linux_bridge/desktop_window.py"
 const KWIN_HELPER := "res://linux_bridge/kwin_workspace.py"
+const APP_ICON = preload("res://assets/rayliminal.png")
 const SETUP_HELPER := "res://linux_bridge/setup-linux.sh"
 const TRACKING_RULE := "res://linux_bridge/70-rayliminal.rules"
 const POINTER_SETUP := "--kwin-pointer"
@@ -288,11 +289,12 @@ func _run_setup(option: String) -> void:
 		DirAccess.remove_absolute(result_path)
 	if option.is_empty():
 		option = "--full-kde" if managed_desktop else "--full-linux"
-	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" "$6" "$7" >"$3" 2>&1; printf "%s" "$?" >"$4"'
+	var wrapper := 'RAYLIMINAL_GUI_SETUP=1 bash "$1" "$2" "$5" "$6" "$7" "$8" >"$3" 2>&1; printf "%s" "$?" >"$4"'
 	setup_pid = OS.create_process("bash", PackedStringArray(["-c", wrapper, "rayliminal-setup",
 		setup_directory.path_join(SETUP_HELPER.get_file()), option,
 		log_path, result_path, OS.get_executable_path().get_base_dir(),
-		"--gpu-capture" if managed_desktop and _gpu_capture_available() else "", OS.get_executable_path()]))
+		"--gpu-capture" if managed_desktop and _gpu_capture_available() else "", OS.get_executable_path(),
+		setup_directory.path_join("rayliminal.png")]))
 	_update_setup_buttons()
 	setup_hint.visible = not setup_option.ends_with("-shortcut")
 	if setup_pid <= 0:
@@ -316,6 +318,11 @@ func _write_setup_files() -> bool:
 			return false
 		file.store_string(contents)
 		file.close()
+	if setup_option == "--create-shortcut":
+		var icon := APP_ICON.get_image()
+		icon.resize(256, 256, Image.INTERPOLATE_LANCZOS)
+		if icon.save_png(setup_directory.path_join("rayliminal.png")) != OK:
+			return false
 	if managed_desktop:
 		var source_directory := setup_directory.path_join("kwin_effect")
 		if DirAccess.make_dir_recursive_absolute(source_directory) != OK:

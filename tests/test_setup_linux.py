@@ -70,6 +70,23 @@ class PointerAndShortcutTests(unittest.TestCase):
             self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.70").returncode, 1,
                              "an effect from an older RayLiminal needs an update")
 
+    def test_setup_picks_the_bundled_pointer_by_its_own_version(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            (folder / "rayliminal-pointer.so").write_bytes(
+                b"RayLiminalPointerRevision=3\x00org.kde.kwin.EffectPluginFactory6.6.7\x00")
+            source = (BRIDGE / "setup-linux.sh").read_text().split('case "${1:-}" in')[0]
+            for version, expected in (("6.6.7", "install"), ("6.6.8", "build")):
+                result = subprocess.run(["bash", "-s", "--", name], text=True, capture_output=True, timeout=3, input=source + f"""
+kwin_version() {{ echo {version}; }}
+kwin_pointer_path() {{ echo "$TARGET"; }}
+as_root() {{ echo "$1"; }}
+build_and_install_pointer() {{ echo build; }}
+load_kwin_pointer() {{ :; }}
+setup_kwin_pointer "$1"
+""", env=dict(os.environ, TARGET=str(folder / "installed.so")))
+                self.assertEqual(result.stdout.strip(), expected, result.stderr)
+
     def test_the_effect_has_the_revision_that_setup_expects(self):
         setup = (BRIDGE / "setup-linux.sh").read_text()
         effect = (BRIDGE / "kwin_effect/spatial_pointer.cpp").read_text()
@@ -127,7 +144,8 @@ esac""",
             app.mkdir()
             (app / "RayLiminal.x86_64").write_text("#!/bin/sh\n")
             (app / "RayLiminal.x86_64").chmod(0o755)
-            (app / "rayliminal.png").touch()
+            picture = folder / "rayliminal.png"
+            picture.write_bytes(b"picture")
             (folder / "current").symlink_to(app)
             launchers = folder / "data/applications"
             launchers.mkdir(parents=True)
@@ -135,7 +153,7 @@ esac""",
             other = launchers / "RayLiminal.desktop"
 
             def create():
-                result = self.run_option("--create-shortcut", "", "", str(app / "RayLiminal.x86_64"),
+                result = self.run_option("--create-shortcut", "", "", str(app / "RayLiminal.x86_64"), str(picture),
                                          XDG_DATA_HOME=str(folder / "data"), XDG_DATA_DIRS=str(folder / "system"))
                 self.assertEqual(result.returncode, 0, result.stderr)
                 return result.stdout.strip()
@@ -151,6 +169,11 @@ esac""",
                 self.assertEqual(create(), "RayLiminal shortcut created.")
                 self.assertTrue(own.exists())
             self.assertEqual(create(), "RayLiminal shortcut created.", "its own entry can be refreshed")
+            icon = folder / "data/icons/hicolor/256x256/apps/io.github.rikka_chunibyo.RayLiminal.png"
+            self.assertIn(f"Icon={icon}\n", own.read_text())
+            self.assertEqual(icon.read_bytes(), b"picture")
+            self.assertEqual(self.run_option("--remove-shortcut", XDG_DATA_HOME=str(folder / "data")).returncode, 0)
+            self.assertFalse(own.exists() or icon.exists())
 
     def test_unmanaged_non_file_shortcut_is_not_opened_or_removed(self):
         with tempfile.TemporaryDirectory() as name:

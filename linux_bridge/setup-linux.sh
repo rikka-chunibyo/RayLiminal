@@ -155,7 +155,7 @@ pointer_is_current() {
 }
 
 setup_kwin_pointer() {
-    local bundle="$1" version current plugin
+    local bundle="$1" current plugin
     current="$(kwin_version)" || current=""
     if [[ -z "$current" ]]; then
         echo 'Could not determine the installed KWin version.' >&2
@@ -169,8 +169,7 @@ setup_kwin_pointer() {
         load_kwin_pointer
         return
     fi
-    version="$(cat -- "$bundle/kwin-version.txt" 2>/dev/null || true)"
-    if [[ "$version" == "$current" ]] && pointer_matches "$bundle/rayliminal-pointer.so" "$current"; then
+    if pointer_matches "$bundle/rayliminal-pointer.so" "$current"; then
         as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin"
     else
         build_and_install_pointer "$current" "$plugin"
@@ -248,32 +247,34 @@ load_kwin_pointer() {
 }
 
 desktop_shortcut() {
-    python3 - "$1" "$2" <<'PYTHON'
+    python3 - "$1" "$2" "$3" <<'PYTHON'
 import configparser
 import os
 from pathlib import Path
 import shlex
+import shutil
 import sys
 import tempfile
 
-mode, executable = sys.argv[1:]
+mode, executable, picture = sys.argv[1:]
 data = Path(os.environ.get("XDG_DATA_HOME", ""))
 if not data.is_absolute():
     data = Path.home() / ".local/share"
 entry = data / "applications/io.github.rikka_chunibyo.RayLiminal.desktop"
+icon = data / "icons/hicolor/256x256/apps/io.github.rikka_chunibyo.RayLiminal.png"
 marker = "X-RayLiminal-Managed=true"
 
 if entry.is_symlink() or (entry.exists() and (not entry.is_file() or marker not in entry.read_text().splitlines())):
     sys.exit("The shortcut exists and is managed outside RayLiminal.")
 if mode == "--remove-shortcut":
     entry.unlink(missing_ok=True)
+    icon.unlink(missing_ok=True)
     print("RayLiminal shortcut removed.")
     sys.exit(0)
 
 app = Path(executable)
-icon = app.with_name("rayliminal.png")
-if not app.is_absolute() or not app.is_file() or not os.access(app, os.X_OK) or not icon.is_file():
-    sys.exit("Keep the executable and bundled icon together to create a shortcut.")
+if not app.is_absolute() or not app.is_file() or not os.access(app, os.X_OK):
+    sys.exit("The RayLiminal executable was moved. Open it again to create a shortcut.")
 
 def opens_app(path):
     """Whether another visible launcher already starts this copy of RayLiminal, also through a link."""
@@ -301,6 +302,9 @@ exec_value = str(app).replace("%", "%%")
 for char in (chr(92), '"', chr(96), chr(36)):
     exec_value = exec_value.replace(char, chr(92) + char)
 
+# The icon stays in place when the app folder is replaced.
+icon.parent.mkdir(parents=True, exist_ok=True)
+shutil.copyfile(picture, icon)
 entry.parent.mkdir(parents=True, exist_ok=True)
 with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=entry.parent, delete=False) as file:
     pending = Path(file.name)
@@ -321,7 +325,7 @@ PYTHON
 
 case "${1:-}" in
     --create-shortcut|--remove-shortcut)
-        desktop_shortcut "$1" "${4:-}"
+        desktop_shortcut "$1" "${4:-}" "${5:-}"
         exit ;;
     --full-kde)
         bash "$0" "${3:---desktop-windows}"

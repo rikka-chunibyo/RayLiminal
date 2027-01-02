@@ -9,7 +9,6 @@ trap 'rm -rf -- "$staging"' EXIT
 
 "${GODOT_BIN:-godot}" --headless --path "$project_dir" --export-release "Linux x86_64" "$staging/RayLiminal.x86_64"
 cp -- "$project_dir/assets/OFL-RayLiminalSansSC.txt" "$staging/"
-cp -- "$project_dir/assets/rayliminal.png" "$staging/"
 gpu_build="${GPU_EXTENSION_BUILD:-}"
 if [[ -z "$gpu_build" ]]; then
     : "${GODOT_CPP_DIR:?Set GODOT_CPP_DIR to godot-cpp 4.5, or GPU_EXTENSION_BUILD to a matching built extension}"
@@ -31,6 +30,5 @@ if [[ -n "${KWIN_EFFECT_BUILD:-}" ]]; then
         exit 1
     fi
     cp -- "$pointer" "$staging/"
-    printf '%s\n' "$version" >"$staging/kwin-version.txt"
 fi
 tar -czf "$out" -C "$staging" .

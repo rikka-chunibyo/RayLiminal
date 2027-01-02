@@ -27,6 +27,11 @@ func run() -> void:
 	check("setup opens its page", shell.pages["setup"].visible and not shell.pages["workspace"].visible)
 	check("one page is marked", shell.nav_buttons.values().filter(func(button: Button) -> bool: return button.button_pressed).size() == 1)
 
+	displays.setup_option = "--create-shortcut"
+	check("shortcut setup writes the icon", displays._write_setup_files()
+		and Image.load_from_file(displays.setup_directory.path_join("rayliminal.png")).get_size() == Vector2i(256, 256))
+	displays.setup_option = ""
+
 	# Long messages wrap at the width of the page.
 	displays.setup_hint.text = "Desktop window capture requires PyGObject and GStreamer. ".repeat(3)
 	displays.setup_hint.show()
