@@ -19,6 +19,7 @@ const SingleInstance = preload("res://ui/single_instance.gd")
 const UpdateCheck = preload("res://ui/update_check.gd")
 const WINDOW_SIZE := Vector2i(940, 720)
 const MIN_WINDOW_SIZE := Vector2i(620, 420)
+const MAXIMIZED_SIZE := 1.11
 const VR_HINT := "Use your workspace in an OpenXR headset."
 const LOGIN_LIMITS := {
 	"drag": "KDE is still running the old RayLiminal pointer. Until you log out, you cannot drag windows or files from one screen to another in the glasses. Everything else works.",
@@ -43,11 +44,14 @@ var requested_screen_ids: Array[int] = []
 var restoring_id := -1
 # A share that waits for an answer in the system dialog.
 var pending_share := -1
+var selected_before_share := -1
 var restore_deadline := 0
 var profile_dialog: ConfirmationDialog
 var recording_shortcut := false
 var zoomed_id := -1
 var zoomed_layout := PackedFloat32Array()
+# Where the user looked when they maximized it.
+var zoomed_view := Vector2.ZERO
 var zoomed_visibility: Array[bool] = []
 var language := OptionButton.new()
 var status := Label.new()
@@ -221,7 +225,10 @@ func _build_workspace_page(page: VBoxContainer) -> void:
 		vr.adapter = displays
 		add_child(vr)
 		vr.changed.connect(_vr_changed)
-		vr.recentered.connect(func() -> void: workspace.keep_view = true)
+		vr.recentered.connect(func() -> void:
+			workspace.keep_view = true
+			_center_zoomed()
+		)
 		var headset := Shell.card(columns, "VR headset", "headset")
 		vr_status.theme_type_variation = &"QuietLabel"
 		vr_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -448,6 +455,7 @@ func _launch_window(app: String, label: String) -> void:
 		# The dialog is on the desktop, where it is easy to miss. Another one would add a second window.
 		return
 	_restore_zoom()
+	var previous := _panel_id(selected)
 	_add_panel({"type": "app", "app": app, "label": label if app != displays.SCREEN else _screen_label()})
 	selected = panel_ids.size() - 1
 	if app == displays.SCREEN:
@@ -457,9 +465,16 @@ func _launch_window(app: String, label: String) -> void:
 		displays.launch_app_panel(panel_ids[selected], app)
 		if share:
 			pending_share = panel_ids[selected]
+			selected_before_share = previous
 	if not app.begins_with("rayliminal:"):
 		displays.remember_app(app)
 	save_timer.start()
+
+
+func _reopen_app(index: int) -> void:
+	if index >= 0 and index < panel_ids.size() and window_sources[index].get("type") == "app":
+		var source := window_sources[index]
+		displays.restore_app_panel(panel_ids[index], source["app"], source.get("portrait") == true)
 
 
 ## A share that was cancelled in the dialog leaves no empty window behind.
@@ -470,6 +485,9 @@ func _check_pending_share() -> void:
 	elif displays.has_launch_failed(pending_share):
 		pending_share = -1
 		_delete_panel(index)
+		if panel_ids.has(selected_before_share):
+			selected = panel_ids.find(selected_before_share)
+			_update_status()
 
 
 func _screen_label() -> String:
@@ -498,6 +516,7 @@ func _workspace_action(action: String, index: int) -> void:
 		"maximize": _toggle_zoom(index)
 		"follow": _toggle_follow(index)
 		"turn": _turn_window(index)
+		"reopen": _reopen_app(index)
 		"profiles": _open_profiles()
 		"reset": _reset_layout()
 		"spacing": _set_spacing(clampf(spacing + index, 42, 67))
@@ -510,6 +529,7 @@ func _delete_panel(index: int) -> void:
 		return
 	_restore_zoom()
 	var id := panel_ids[index]
+	var kept := _panel_id(selected)
 	panel_ids.remove_at(index)
 	window_sources.remove_at(index)
 	restore_ids.erase(id)
@@ -526,7 +546,7 @@ func _delete_panel(index: int) -> void:
 	demo_surfaces.remove_at(index)
 	demo_textures.remove_at(index)
 	source_names.remove_at(index)
-	selected = mini(index, panel_ids.size() - 1)
+	selected = panel_ids.find(kept) if panel_ids.has(kept) else mini(index, panel_ids.size() - 1)
 	_update_status()
 	save_timer.start()
 
@@ -807,6 +827,7 @@ func _poll_driver_pose() -> void:
 		workspace.set_head_pose(pose)
 		if not was_live:
 			workspace.recenter()
+			_center_zoomed()
 	var live: bool = driver_pose.is_live()
 	var message := driver_pose.localized_message()
 	if live != driver_live or message != driver_message:
@@ -909,11 +930,19 @@ func _recenter() -> void:
 		vr.recenter()
 	if _driver_tracking_enabled():
 		workspace.recenter()
-		return
-	# Without tracking, return to the straight-ahead pose.
-	angles = Vector2.ZERO
-	workspace.set_head_pose(Quaternion.IDENTITY)
-	workspace.recenter()
+	else:
+		# Without tracking, return to the straight-ahead pose.
+		angles = Vector2.ZERO
+		workspace.set_head_pose(Quaternion.IDENTITY)
+		workspace.recenter()
+	_center_zoomed()
+
+
+func _center_zoomed() -> void:
+	zoomed_view = Vector2.ZERO
+	var index := panel_ids.find(zoomed_id)
+	if index >= 0:
+		workspace.set_layout(index, _zoom_layout(index))
 
 
 func _update_status() -> void:
@@ -1071,6 +1100,7 @@ func _toggle_zoom(index: int) -> void:
 		return
 	zoomed_id = id
 	zoomed_layout = workspace.layouts[index].duplicate()
+	zoomed_view = workspace.view_angles(_view_basis())
 	for i in range(panel_ids.size()):
 		zoomed_visibility.append(workspace.panels[i].visible)
 		workspace.panels[i].visible = i == index
@@ -1080,11 +1110,11 @@ func _toggle_zoom(index: int) -> void:
 func _zoom_layout(index: int) -> PackedFloat32Array:
 	var layout := PackedFloat32Array(Workspace.DEFAULT_LAYOUT)
 	var home: Vector2 = workspace.home(index)
-	layout[0] = -home.x
-	layout[1] = -home.y
-	# As large as the view allows, whichever side reaches its edge first.
+	layout[0] = wrapf(zoomed_view.x - home.x, -180.0, 180.0)
+	layout[1] = zoomed_view.y - home.y
+	# As large as the view allows with room for the title bar, whichever side reaches its edge first.
 	var room := Workspace.DEFAULT_SIZE / workspace.panel_size(index)
-	layout[3] = 1.15 * minf(room.x, room.y)
+	layout[3] = MAXIMIZED_SIZE * minf(room.x, room.y)
 	return layout
 
 
@@ -1101,6 +1131,8 @@ func _restore_zoom() -> void:
 
 
 func _open_profiles() -> void:
+	if is_instance_valid(profile_dialog) and profile_dialog.visible:
+		return
 	const FOLDER := "user://workspaces"
 	if DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(FOLDER)) != OK:
 		return
@@ -1117,6 +1149,8 @@ func _open_profiles() -> void:
 	var save_button := dialog.get_ok_button()
 	save_button.disabled = true
 	dialog.register_text_enter(name_field)
+	dialog.dialog_hide_on_ok = false
+	name_field.max_length = 60
 	name_field.text_changed.connect(func(text: String) -> void:
 		save_button.disabled = text.strip_edges().is_empty()
 	)
@@ -1129,24 +1163,29 @@ func _open_profiles() -> void:
 	load_button.text = tr("Load workspace")
 	load_button.disabled = names.item_count == 0
 	fields.add_child(load_button)
-	var problem := Shell.paragraph(tr("This workspace could not be opened."))
+	var problem := Shell.paragraph()
 	problem.hide()
 	fields.add_child(problem)
 	dialog.confirmed.connect(func() -> void:
-		var name := name_field.text.strip_edges().validate_filename()
-		if not name.is_empty():
-			_write_layout(FOLDER.path_join(name + ".cfg"))
-		dialog.queue_free()
+		# A file name that starts with a dot would be hidden.
+		var name := name_field.text.strip_edges().validate_filename().lstrip(".")
+		if not name.is_empty() and _write_layout(FOLDER.path_join(name + ".cfg")):
+			dialog.queue_free()
+		else:
+			problem.text = tr("This workspace could not be saved. Try another name.")
+			problem.show()
 	)
 	load_button.pressed.connect(func() -> void:
 		if _open_profile(FOLDER.path_join(names.get_item_text(names.selected) + ".cfg")):
 			dialog.queue_free()
 		else:
+			problem.text = tr("This workspace could not be opened.")
 			problem.show()
 	)
 	dialog.canceled.connect(dialog.queue_free)
 	_dialog_host().add_child(dialog)
 	dialog.popup_centered()
+	name_field.grab_focus()
 
 
 ## Keeps the current screens if the file is missing or damaged.
@@ -1184,6 +1223,11 @@ func _notification(what: int) -> void:
 			driver_message = driver_pose.localized_message()
 		if displays != null:
 			_update_status()
+		# These lists contain text that was translated when they were filled.
+		if displays is LinuxDisplays:
+			displays._list_screens()
+		elif desktop_screens != null:
+			_refresh_desktop_screens()
 	# Android can end a paused app without closing its window first.
 	if what in [NOTIFICATION_WM_CLOSE_REQUEST, NOTIFICATION_WM_GO_BACK_REQUEST, NOTIFICATION_APPLICATION_PAUSED] \
 			and not save_timer.is_stopped():
@@ -1192,10 +1236,11 @@ func _notification(what: int) -> void:
 
 func _save_layout() -> void:
 	save_timer.stop()
-	_write_layout(settings_path)
+	if not _write_layout(settings_path):
+		status.text = tr("Layout could not be saved.")
 
 
-func _write_layout(path: String) -> void:
+func _write_layout(path: String) -> bool:
 	var config := ConfigFile.new()
 	config.set_value("workspace", "spacing", spacing)
 	config.set_value("workspace", "panel_count", workspace.panels.size())
@@ -1212,10 +1257,10 @@ func _write_layout(path: String) -> void:
 		config.set_value("sources", str(index), source)
 	# Replace the old file only when the new one is complete.
 	var pending := path + ".tmp"
-	if config.save(pending) != OK or DirAccess.rename_absolute(pending, path) != OK:
-		status.text = tr("Layout could not be saved.")
+	return config.save(pending) == OK and DirAccess.rename_absolute(pending, path) == OK
 
 
+## Installed copies run this before an update and look for its last line, so keep both.
 func _smoke_test() -> void:
 	await get_tree().process_frame
 	var center := Vector2(scene.size) / 2.0

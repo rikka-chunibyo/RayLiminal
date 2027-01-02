@@ -5,6 +5,9 @@ const DEFAULT_SIZE := Vector2(1.52, 0.855)
 const LONGEST_SIDE := 1.52
 const DISTANCE := 2.05
 const ROW_SPACING := 23.0
+# The view is this many degrees wide. A view wider than 16:9 keeps the height of 16:9 and shows more at the sides.
+const VIEW_WIDTH := 47.0
+const VIEW_ASPECT := 16.0 / 9.0
 
 var camera := Camera3D.new()
 var panels: Array[MeshInstance3D] = []
@@ -45,18 +48,25 @@ var latest_pose := Quaternion.IDENTITY
 
 
 func _ready() -> void:
-	camera.fov = 47.0
 	camera.cull_mask &= ~(1 << 19)
-	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.current = true
 	add_child(camera)
+	fit_view(camera)
+	get_viewport().size_changed.connect(fit_view.bind(camera))
+
+
+static func fit_view(view: Camera3D) -> void:
+	var wide := view.get_viewport().get_visible_rect().size.aspect() > VIEW_ASPECT + 0.001
+	view.keep_aspect = Camera3D.KEEP_HEIGHT if wide else Camera3D.KEEP_WIDTH
+	view.fov = rad_to_deg(2.0 * atan(tan(deg_to_rad(VIEW_WIDTH / 2.0)) / VIEW_ASPECT)) if wide else VIEW_WIDTH
 
 
 static func copy_view(source: Camera3D, target: Camera3D) -> void:
 	target.global_transform = source.global_transform
-	target.keep_aspect = source.keep_aspect
 	target.cull_mask = source.cull_mask
-	target.set_perspective(source.fov, source.near, source.far)
+	target.near = source.near
+	target.far = source.far
+	fit_view(target)
 
 
 func add_panel() -> void:
@@ -176,6 +186,10 @@ func set_layout_value(index: int, field: int, value: float) -> void:
 
 
 func reset_layout() -> void:
+	# Close the gaps that removed windows left, so that the first window is in front again.
+	var order := layout_slots.duplicate()
+	order.sort()
+	layout_slots.assign(layout_slots.map(func(slot: int) -> int: return order.find(slot)))
 	for index in range(panels.size()):
 		set_layout(index, PackedFloat32Array(DEFAULT_LAYOUT))
 
@@ -309,13 +323,13 @@ func _in_view(index: int, offset: Vector2) -> Vector2:
 
 
 func _side_room(index: int) -> float:
-	return camera.fov / 2.0 - rad_to_deg(atan(_seen_size(index).x))
+	return VIEW_WIDTH / 2.0 - rad_to_deg(atan(_seen_size(index).x))
 
 
 ## How low and how high the middle of a window can be with its bottom and top in view.
 ## A window that is taller than the view has them the other way round.
 func _room(index: int) -> Vector2:
-	var room := rad_to_deg(atan(tan(deg_to_rad(camera.fov / 2.0)) * 9.0 / 16.0) - atan(_seen_size(index).y))
+	var room := rad_to_deg(atan(tan(deg_to_rad(VIEW_WIDTH / 2.0)) / VIEW_ASPECT) - atan(_seen_size(index).y))
 	return Vector2(FOLLOW_MARGIN.y - room, room - FOLLOW_MARGIN.x)
 
 

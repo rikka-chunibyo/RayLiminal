@@ -183,8 +183,8 @@ msgstr "Linux 应用面板需要 Python 3。"
 msgid "RayLiminal Spatial Output"
 msgstr "RayLiminal 空间画面输出"
 
-msgid "RayNeo %s tracking live · R to recenter"
-msgstr "RayNeo %s 正在追踪 · 按 R 重新居中"
+msgid "RayNeo %s tracking live"
+msgstr "RayNeo %s 正在追踪"
 
 msgid "RayNeo USB command failed. Reconnecting…"
 msgstr "RayNeo USB 命令失败。正在重新连接…"
@@ -515,6 +515,12 @@ msgstr "保存工作区"
 
 msgid "Load workspace"
 msgstr "载入工作区"
+
+msgid "Reopen app"
+msgstr "重新打开应用"
+
+msgid "This workspace could not be saved. Try another name."
+msgstr "无法保存此工作区。请使用其他名称。"
 
 msgid "This workspace could not be opened."
 msgstr "无法打开此工作区。"
@@ -1008,6 +1014,9 @@ msgstr "无法启动更新。"
 
 msgid "RayLiminal cannot change its own folder."
 msgstr "RayLiminal 无法更改自身所在的文件夹。"
+
+msgid "Another update is already running."
+msgstr "另一个更新正在进行。"
 
 msgid "The folder for the new version already exists."
 msgstr "新版本的文件夹已存在。"

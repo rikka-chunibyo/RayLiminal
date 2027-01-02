@@ -112,6 +112,8 @@ func show_notice(text: String) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_TRANSLATION_CHANGED:
+		if show_apps:
+			close_menu()
 		queue_redraw()
 
 
@@ -379,6 +381,9 @@ func activate(index := -1) -> void:
 			show_notice(tr("Could not change this screen's resolution."))
 	elif not showing_tools or entry.get("share", false):
 		_open_app(entry)
+	elif id == "spacing":
+		# Stays open, because one step is small.
+		adapter.workspace_action.emit(id, entry["value"])
 	else:
 		var panel := tools_target
 		close_menu()
@@ -530,6 +535,8 @@ func _open_window_tools(id: int) -> void:
 	if adapter.needs_launcher(id):
 		entries.append({"id": "switch_app", "label": tr("Switch app")})
 	if selected >= 0:
+		if adapter.can_reopen_app(id):
+			entries.append({"id": "reopen", "label": tr("Reopen app")})
 		if adapter.can_resize_window(id):
 			entries.append({"id": "resolution", "label": tr("Screen resolution")})
 		if adapter.can_turn_window(id):
@@ -707,16 +714,18 @@ func _draw() -> void:
 		_draw_menu(font)
 	if not show_apps and not message.is_empty():
 		var height := font.get_multiline_string_size(message, HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14).y + 10
-		var banner := Rect2(left, size.y - 53 - height, width, height)
+		var bottom := size.y - 53.0 if not keyboard_visible else size.y - 65.0 - _key_size() * 5.0
+		var banner := Rect2(left, bottom - height, width, height)
 		draw_rect(banner, INK)
 		draw_multiline_string(font, banner.position + Vector2(8, 5 + font.get_ascent(14)), message,
 			HORIZONTAL_ALIGNMENT_LEFT, width - 16, 14, -1, TEXT)
 	if adapter.performance_enabled:
 		_draw_performance(font)
 	if not away.is_empty():
-		var bar := Rect2(left, 12, width, 34)
+		var bar_width := clampf(font.get_string_size(away, HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x + 18.0, width, size.x - 12.0)
+		var bar := Rect2((size.x - bar_width) / 2.0, 12, bar_width, 34)
 		draw_rect(bar, MINT)
-		draw_string(font, bar.position + Vector2(8, 23), away, HORIZONTAL_ALIGNMENT_CENTER, width - 16, 16, INK)
+		draw_string(font, bar.position + Vector2(8, 23), away, HORIZONTAL_ALIGNMENT_CENTER, bar_width - 16, 16, INK)
 	if started and not show_apps and dragging == 0:
 		_draw_hint(font)
 	if started and draw_cursor:

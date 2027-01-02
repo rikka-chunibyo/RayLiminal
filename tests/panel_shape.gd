@@ -24,6 +24,7 @@ func run() -> void:
 	check_output_projection()
 	check_rows()
 	check_follow()
+	check_wide_view()
 	check_frames()
 	await check_app()
 	print("Windows in the shape of their picture: ", "passed" if failures.is_empty() else failures)
@@ -138,6 +139,23 @@ func settle(space: Workspace, pitch: float) -> void:
 
 
 ## Read frames the way they arrive from the capture process.
+## On every display the title bar above a window and the toolbar below it have to be in view.
+func check_wide_view() -> void:
+	for size: Vector2i in [Vector2i(1920, 1080), Vector2i(1920, 1200), Vector2i(3440, 1440), Vector2i(3840, 1080)]:
+		var view := SubViewport.new()
+		view.size = size
+		root.add_child(view)
+		var space := Workspace.new()
+		view.add_child(space)
+		space.add_panel()
+		var corners := space.project_panel(0, space.camera, Vector2(size))
+		check("whole window in view %s" % size, corners[0].y * size.y > 26 and corners[2].y * size.y < size.y - 52 and corners[0].x > 0)
+		if size.x * 9 > size.y * 16:
+			view.size = Vector2i(1920, 1080)
+			check("view follows a new size", space.camera.keep_aspect == Camera3D.KEEP_WIDTH)
+		view.free()
+
+
 func check_frames() -> void:
 	var displays := LinuxDisplays.new()
 	displays.workspace = Workspace.new()
@@ -180,9 +198,9 @@ func check_app() -> void:
 	check("restored shapes", is_equal_approx(space.panel_size(0).aspect(), 0.75) and is_equal_approx(space.panel_size(1).aspect(), 2.0))
 	main._toggle_zoom(0)
 	main._show_platform_frame(main.panel_ids[0], picture(9, 16))
-	check("maximized in view", is_equal_approx(space.panel_size(0).y * space.layouts[0][3], 1.15 * Workspace.DEFAULT_SIZE.y))
+	check("maximized in view", is_equal_approx(space.panel_size(0).y * space.layouts[0][3], main.MAXIMIZED_SIZE * Workspace.DEFAULT_SIZE.y))
 	main._show_platform_frame(main.panel_ids[0], picture(32, 9))
-	check("maximized wide", is_equal_approx(space.panel_size(0).x * space.layouts[0][3], 1.15 * Workspace.DEFAULT_SIZE.x))
+	check("maximized wide", is_equal_approx(space.panel_size(0).x * space.layouts[0][3], main.MAXIMIZED_SIZE * Workspace.DEFAULT_SIZE.x))
 	main._restore_zoom()
 	check("restored size", space.layouts[0][3] == 1.0)
 	main._show_platform_frame(main.panel_ids[1], picture(300, 400))

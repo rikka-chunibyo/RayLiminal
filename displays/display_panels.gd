@@ -191,6 +191,11 @@ func send_gesture(_start: Vector3, _finish: Vector3, _duration: int) -> void:
 func send_key(_event: InputEventKey, _from_output := false) -> bool:
 	return false
 
+
+func can_reopen_app(_id: int) -> bool:
+	return false
+
+
 func app_entries() -> Array:
 	return []
 

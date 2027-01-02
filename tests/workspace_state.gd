@@ -67,8 +67,35 @@ func run() -> void:
 	var paused := ConfigFile.new()
 	var saved_early: bool = main.save_timer.is_stopped() and paused.load(path) == OK
 
+	var unsaved: bool = not main._write_layout("user://%s.cfg" % "a".repeat(300))
+
+	for number in 3:
+		main._add_panel({"type": "app", "app": "more-%d" % number, "label": "App"})
+	# Closing another window leaves the selected one selected.
+	var chosen: int = main.panel_ids[3]
+	main.selected = 3
+	main._delete_panel(0)
+	var selection: bool = main.panel_ids[main.selected] == chosen
+	main._delete_panel(main.selected)
+	selection = selection and main.selected == main.panel_ids.size() - 1
+
+	main.workspace.layout_slots.assign([5, 3])
+	main._reset_layout()
+	var in_front: bool = main.workspace.layout_slots == [1, 0]
+
+	# A window is maximized where the user looks, and recentering brings it along.
+	main._rotate(Vector2(-47, 5))
+	main._toggle_zoom(0)
+	var ahead := func() -> bool:
+		var view: Camera3D = main.workspace.camera
+		return (-view.global_basis.z).angle_to(main.workspace.panels[0].global_position - view.global_position) < 0.01
+	var faces: bool = ahead.call() and not (-main.workspace.camera.global_basis.z).is_equal_approx(Vector3.FORWARD)
+	main._recenter()
+	faces = faces and ahead.call()
+	main._restore_zoom()
+
 	main.save_timer.stop()
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-	var passed := kept and hidden and shown and continues and idle and follows and written and refused and opened and saved_early
-	print("Saved positions, maximized windows and title bars: ", "passed" if passed else [kept, hidden, shown, continues, idle, follows, written, refused, opened, saved_early])
+	var passed := kept and hidden and shown and continues and idle and follows and written and refused and opened and saved_early and unsaved and selection and in_front and faces
+	print("Saved positions, maximized windows and title bars: ", "passed" if passed else [kept, hidden, shown, continues, idle, follows, written, refused, opened, saved_early, unsaved, selection, in_front, faces])
 	quit(0 if passed else 1)
