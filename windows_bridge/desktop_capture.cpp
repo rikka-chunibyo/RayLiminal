@@ -256,6 +256,7 @@ struct PanelInput {
             if (entry.path().extension() == L".request") commands.push_back(entry.path());
         }
         std::sort(commands.begin(), commands.end());
+        bool translating = false;
         for (const auto &command : commands) {
             std::ifstream stream(command);
             std::string action;
@@ -273,7 +274,13 @@ struct PanelInput {
                 }
             } else if (action == "key") {
                 unsigned value, text;
-                if (stream >> value >> text) key(value, text != 0);
+                if (stream >> value >> text) {
+                    // The app queues the character of a key such as Enter behind everything that is already
+                    // there. Text that follows it waits for the next round, or it would come first.
+                    if (text && translating) break;
+                    translating = translating || !text;
+                    key(value, text != 0);
+                }
             }
             stream.close();
             fs::remove(command, error);

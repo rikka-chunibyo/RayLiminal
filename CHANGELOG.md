@@ -6,7 +6,7 @@ Each release takes its notes from here. Notes for 0.6.8 and earlier are on the [
 
 ### Fixes
 
-- **Windows:** Enter, Backspace, and Tab reach apps once. Before, most apps received them twice.
+- **Windows:** Enter, Backspace, and Tab reach apps once and in the order you typed. Before, most apps received them twice.
 - Loading a damaged or missing workspace keeps your screens open and says what is wrong. Before, it closed them all.
 - A crash or power cut while RayLiminal saves the layout can no longer damage it.
 - **Android:** a layout change made just before you leave the app is saved.
