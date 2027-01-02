@@ -88,6 +88,8 @@ GLuint import_frame(EGLDisplay display, const FramePacket &frame, int fd, Target
         return 0;
     }
 
+    // An older error of the renderer must not count as a failed copy. A lost context never stops reporting one.
+    for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {}
     GLint previous_texture, previous_read, previous_draw;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previous_texture);
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previous_read);
@@ -118,7 +120,7 @@ GLuint import_frame(EGLDisplay display, const FramePacket &frame, int fd, Target
         const auto error = glGetError();
         copied = error == GL_NO_ERROR;
         if (!copied) std::fprintf(stderr, "OpenGL DMA-BUF copy failed (0x%x).\n", error);
-        // Prototype only. Replace this GPU-wide stall with per-frame fences before live use.
+        // The compositor reuses the buffer after the acknowledgement, so the copy has to be complete by then.
         glFinish();
     } else {
         std::fprintf(stderr, "DMA-BUF framebuffer is incomplete (read 0x%x, draw 0x%x).\n", read_status, draw_status);

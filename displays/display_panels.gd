@@ -11,6 +11,7 @@ signal native_screen_mode_changed(id: int, resolution: Vector2i, portrait: bool)
 const CAPTURE_SIZES := [Vector2i(960, 540), Vector2i(1280, 720), Vector2i(1920, 1080), Vector2i(2560, 1440)]
 const CAPTURE_RATES := [20, 30, 60, 120]
 const DEFAULT_RATE := 60
+const LEFTOVER_SECONDS := 86400
 const DEFAULT_SHORTCUTS := {"layout": KEY_F2, "recenter": KEY_F3, "maximize": KEY_F4, "open": KEY_F8}
 const DESKTOP_WINDOW := "rayliminal:desktop-window"
 const DESKTOP_MONITOR := "rayliminal:desktop-monitor"
@@ -401,3 +402,31 @@ func remember_output(platform: String, target: Variant) -> void:
 func preferred_output(platform: String) -> Variant:
 	# Reading a missing key without a default logs an error each time.
 	return output_preferences.get_value(platform, "target") if output_preferences.has_section_key(platform, "target") else null
+
+
+## A crash leaves folders with helper scripts and the last pictures behind, some of them in memory.
+## A setup can outlive the app and still read its script, so recent folders stay. Windows has no /proc, but
+## a running capture changes its folder all the time.
+static func clear_leftovers(folder: String) -> void:
+	var pattern := RegEx.create_from_string("^(?:rayliminal-)?(?:linux-(?:setup-)?|windows-)([0-9]+)(?:-[0-9]+)?$")
+	for name in DirAccess.get_directories_at(folder):
+		var found := pattern.search(name)
+		var path := folder.path_join(name)
+		if (found != null and not DirAccess.dir_exists_absolute("/proc/" + found.get_string(1))
+				and Time.get_unix_time_from_system() - FileAccess.get_modified_time(path) > LEFTOVER_SECONDS):
+			_remove_folder(path)
+
+
+static func _remove_folder(path: String) -> void:
+	var folder := DirAccess.open(path)
+	if folder == null:
+		return
+	folder.include_hidden = true
+	for file in folder.get_files():
+		folder.remove(file)
+	for name in folder.get_directories():
+		if folder.is_link(name):
+			folder.remove(name)
+		else:
+			_remove_folder(path.path_join(name))
+	DirAccess.remove_absolute(path)

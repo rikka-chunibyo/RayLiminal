@@ -18,6 +18,7 @@ var released: Array[Dictionary] = []
 
 
 func prepare_setup() -> void:
+	clear_leftovers(OS.get_user_data_dir())
 	setup_controls = VBoxContainer.new()
 	var body := Shell.card(setup_controls, "Virtual screens", "screen_add")
 	_refresh_driver()

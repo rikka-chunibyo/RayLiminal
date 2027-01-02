@@ -243,8 +243,8 @@ struct PanelInput {
             }
         } else if (value > 0 && value <= 0xff) {
             const auto scan = MapVirtualKeyW(value, MAPVK_VK_TO_VSC);
+            // The app's own TranslateMessage call adds WM_CHAR for Enter, Backspace and Tab.
             PostMessageW(keyboard, WM_KEYDOWN, value, 1 | (scan << 16));
-            if (value == VK_RETURN || value == VK_BACK || value == VK_TAB) PostMessageW(keyboard, WM_CHAR, value, 1);
             PostMessageW(keyboard, WM_KEYUP, value, static_cast<LPARAM>(0xc0000001u | (scan << 16)));
         }
     }
