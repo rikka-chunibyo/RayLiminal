@@ -32,4 +32,6 @@ if [[ -n "${KWIN_EFFECT_BUILD:-}" ]]; then
     fi
     cp -- "$pointer" "$staging/"
 fi
-tar -czf "$out" -C "$staging" .
+# Unpacking applies the mode of this folder to the one it goes in, and mktemp makes it private.
+chmod 755 -- "$staging"
+tar -czf "$out" --owner=0 --group=0 -C "$staging" .

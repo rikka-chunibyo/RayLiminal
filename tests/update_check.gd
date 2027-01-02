@@ -85,7 +85,7 @@ func run() -> void:
 	if OS.get_name() == "Linux":
 		# Closing the app while an update is prepared must leave nothing behind.
 		var folder := ProjectSettings.globalize_path("user://discard-%d/app" % Time.get_ticks_usec())
-		var staging := folder.get_base_dir().path_join(".rayliminal-update")
+		var staging := folder.path_join(".rayliminal-update")
 		DirAccess.make_dir_recursive_absolute(folder)
 		DirAccess.make_dir_recursive_absolute(staging)
 		var installer: Node = updates.installer

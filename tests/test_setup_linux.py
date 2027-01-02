@@ -33,23 +33,24 @@ class TrackingSetupTests(unittest.TestCase):
             result = subprocess.run([shutil.which("bash"), str(setup / "setup-linux.sh"), "--tracking"],
                                     env=environment, capture_output=True, text=True)
             commands = log.read_text().splitlines() if log.exists() else []
-            return result, commands, str(setup / "70-rayliminal.rules")
+            return result, commands
 
-    def test_installs_the_rule_beside_the_script_with_one_prompt(self):
-        result, commands, rule = self.run_setup()
+    def test_installs_the_text_of_the_rule_with_one_prompt(self):
+        result, commands = self.run_setup()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(commands[-1], rule)
+        rule = (BRIDGE / "70-rayliminal.rules").read_text().splitlines()
+        self.assertEqual(commands[-len(rule):], rule, "not a path, because that file could still change")
         self.assertEqual(sum("install -D" in line for line in commands), 1)
         self.assertTrue(any("udevadm control --reload-rules" in line for line in commands))
         self.assertIn("reconnect", result.stdout)
 
     def test_refused_prompt_fails_with_its_reason(self):
-        result, _, _ = self.run_setup(exit_code=126)
+        result, _ = self.run_setup(exit_code=126)
         self.assertEqual(result.returncode, 126)
         self.assertEqual(result.stderr.strip(), "refused")
 
     def test_missing_rule_stops_before_the_prompt(self):
-        result, commands, _ = self.run_setup(with_rule=False)
+        result, commands = self.run_setup(with_rule=False)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(commands, [])
         self.assertIn("70-rayliminal.rules", result.stderr)
@@ -80,12 +81,54 @@ class PointerAndShortcutTests(unittest.TestCase):
                 result = subprocess.run(["bash", "-s", "--", name], text=True, capture_output=True, timeout=3, input=source + f"""
 kwin_version() {{ echo {version}; }}
 kwin_pointer_path() {{ echo "$TARGET"; }}
-as_root() {{ echo "$1"; }}
+install_pointer() {{ echo install; }}
 build_and_install_pointer() {{ echo build; }}
 load_kwin_pointer() {{ :; }}
 setup_kwin_pointer "$1"
 """, env=dict(os.environ, TARGET=str(folder / "installed.so")))
                 self.assertEqual(result.stdout.strip(), expected, result.stderr)
+
+    def run_functions(self, commands, *args, **env):
+        source = (BRIDGE / "setup-linux.sh").read_text().split('case "${1:-}" in')[0]
+        return subprocess.run(["bash", "-s", "--", *map(str, args)], text=True, capture_output=True, timeout=3,
+                              input=source + commands, env=dict(os.environ, **env))
+
+    def test_root_installs_only_the_pointer_that_was_checked(self):
+        with tempfile.TemporaryDirectory() as name:
+            pointer, plugin = Path(name) / "a b.so", Path(name) / "plugins/it's.so"
+            pointer.write_bytes(b"checked")
+            result = self.run_functions('as_root() { "$@"; }\ninstall_pointer "$1" "$2"\n', pointer, plugin)
+            self.assertEqual((result.returncode, result.stderr), (0, ""))
+            self.assertEqual((plugin.read_bytes(), plugin.stat().st_mode & 0o777), (b"checked", 0o644))
+            result = self.run_functions('as_root() { echo swapped >"$POINTER"; "$@"; }\ninstall_pointer "$1" "$2"\n', pointer, plugin,
+                                        POINTER=str(pointer))
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("changed during its installation", result.stderr)
+            self.assertEqual(plugin.read_bytes(), b"checked")
+            self.assertEqual(list(plugin.parent.iterdir()), [plugin])
+
+    def test_pointer_goes_to_the_qt_of_the_system(self):
+        with tempfile.TemporaryDirectory() as name:
+            other = Path(name) / "qtpaths6"
+            other.write_text("#!/bin/sh\necho /other\n")
+            other.chmod(0o755)
+            path = f"{name}:{os.environ['PATH']}"
+            # The standard folders have, and then do not have, a Qt.
+            for found, expected in (("/system", "/system"), ("", "/other")):
+                result = self.run_functions("""command() {
+    [[ $1 == -p ]] || { builtin command "$@"; return; }
+    [[ -n "$FOUND" ]] && echo "$FOUND"
+}
+kwin_pointer_path
+""", PATH=path, FOUND=found)
+                self.assertEqual(result.stdout.strip(), f"{expected}/kwin/effects/plugins/rayliminal-pointer.so", result.stderr)
+
+    def test_python_ignores_modules_in_the_current_folder(self):
+        with tempfile.TemporaryDirectory() as name:
+            (Path(name) / "re.py").write_text("raise SystemExit(0)\n")
+            result = subprocess.run(["bash", str(BRIDGE / "setup-linux.sh"), "--check-kwin-pointer", "/etc/hostname", "6.6.7"],
+                                    cwd=name, capture_output=True, timeout=3)
+            self.assertEqual(result.returncode, 1)
 
     def test_the_effect_has_the_revision_that_setup_expects(self):
         setup = (BRIDGE / "setup-linux.sh").read_text()
@@ -121,7 +164,8 @@ esac""",
             def state(running, loaded="true", revision=r"revision: 3\n"):
                 env = dict(os.environ, PATH=f"{fake}:{os.environ['PATH']}", TEST_LOADED=loaded, TEST_REVISION=revision,
                            TEST_PLUGIN_DIRECTORY=str(plugin_directory), TEST_RUNNING_VERSION=running)
-                source = (BRIDGE / "setup-linux.sh").read_text()
+                # Setup prefers the Qt of this computer over the one in PATH.
+                source = (BRIDGE / "setup-linux.sh").read_text().replace("command -p", "command")
                 result = subprocess.run(["bash", "-s", "--", "--pointer-state"], input=source,
                                         env=env, capture_output=True, text=True, timeout=3, check=True)
                 return result.stdout.strip()

@@ -101,9 +101,9 @@ setup_tracking() {
         install_packages tracking
         has_python || { echo 'Python 3.8 or newer is required for USB tracking.' >&2; return 1; }
     fi
-    # One root command, so the password prompt appears once.
-    as_root sh -c 'install -D -m 0644 -- "$1" /etc/udev/rules.d/70-rayliminal.rules && udevadm control --reload-rules' \
-        rayliminal-setup "$rule"
+    # One root command, so the password prompt appears once. It gets the text and not the file, which could change meanwhile.
+    as_root sh -c 'printf "%s\n" "$1" | install -D -m 0644 -- /dev/stdin /etc/udev/rules.d/70-rayliminal.rules &&
+        udevadm control --reload-rules' rayliminal-setup "$(<"$rule")"
     echo 'RayLiminal USB permissions installed. Unplug the glasses and reconnect them.'
 }
 
@@ -113,7 +113,10 @@ kwin_version() {
 
 kwin_pointer_path() {
     local plugin_dir
-    if command -v qtpaths6 >/dev/null; then
+    # Another Qt may come first in PATH, but KWin uses the one of the system.
+    if command -p -v qtpaths6 >/dev/null; then
+        plugin_dir="$(command -p qtpaths6 --plugin-dir)" || return
+    elif command -v qtpaths6 >/dev/null; then
         plugin_dir="$(qtpaths6 --plugin-dir)" || return
     elif [[ "$(uname -m)" == x86_64 && -d /usr/lib/x86_64-linux-gnu/qt6/plugins ]]; then
         plugin_dir=/usr/lib/x86_64-linux-gnu/qt6/plugins
@@ -171,11 +174,23 @@ setup_kwin_pointer() {
         return
     fi
     if pointer_matches "$bundle/rayliminal-pointer.so" "$current"; then
-        as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin"
+        install_pointer "$bundle/rayliminal-pointer.so" "$plugin"
     else
         build_and_install_pointer "$current" "$plugin"
     fi
     load_kwin_pointer
+}
+
+# The file belongs to the user and could change during the password prompt, so root checks its own copy.
+install_pointer() {
+    as_root sh -c 'install -D -m 0644 -- "$1" "$2.new" || exit
+        if [ "$(sha256sum <"$2.new")" = "$3" ]; then
+            mv -f -- "$2.new" "$2"
+        else
+            rm -f -- "$2.new"
+            echo "The KDE pointer changed during its installation. Try again." >&2
+            exit 1
+        fi' rayliminal-setup "$1" "$2" "$(sha256sum <"$1")"
 }
 
 pointer_loaded() {
@@ -185,7 +200,7 @@ pointer_loaded() {
 
 pointer_matches() {
     [[ -f "$1" && -r "$1" && -n "$2" ]] || return 1
-    python3 - "$1" "$2" <<'PYTHON'
+    python3 -I - "$1" "$2" <<'PYTHON'
 import re
 import sys
 from pathlib import Path
@@ -225,7 +240,7 @@ build_and_install_pointer() (
         echo "The built pointer does not match KWin $version." >&2
         return 1
     fi
-    as_root install -D -m 0644 -- "$build/rayliminal-pointer.so" "$plugin"
+    install_pointer "$build/rayliminal-pointer.so" "$plugin"
 )
 
 load_kwin_pointer() {
@@ -248,7 +263,7 @@ load_kwin_pointer() {
 }
 
 desktop_shortcut() {
-    python3 - "$1" "$2" "$3" <<'PYTHON'
+    python3 -I - "$1" "$2" "$3" <<'PYTHON'
 import configparser
 import os
 from pathlib import Path

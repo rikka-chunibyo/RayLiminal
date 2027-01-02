@@ -112,7 +112,8 @@ func _job(job: Dictionary) -> PackedStringArray:
 	job.merge({"app": executable, "current": version, "version": release.get("version", "")})
 	# Godot passes these through sh without escaping.
 	var source := Marshalls.raw_to_base64(FileAccess.get_file_as_bytes(HELPER))
-	return ["-c", "import base64; exec(base64.b64decode('%s'))" % source, Marshalls.utf8_to_base64(JSON.stringify(job))]
+	# Without -I, Python would import modules from the folder that RayLiminal was started in.
+	return ["-I", "-c", "import base64; exec(base64.b64decode('%s'))" % source, Marshalls.utf8_to_base64(JSON.stringify(job))]
 
 
 ## Returns what went wrong, or nothing.
