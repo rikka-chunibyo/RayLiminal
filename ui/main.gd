@@ -15,6 +15,7 @@ const SpatialOutput = preload("res://displays/spatial_output.gd")
 const GlassesControls = preload("res://displays/glasses_controls.gd")
 const Shell = preload("res://ui/shell.gd")
 const Icons = preload("res://ui/icons.gd")
+const SingleInstance = preload("res://ui/single_instance.gd")
 const WINDOW_SIZE := Vector2i(940, 720)
 const MIN_WINDOW_SIZE := Vector2i(620, 420)
 const VR_HINT := "Use your workspace in an OpenXR headset."
@@ -58,6 +59,7 @@ var windows_topology: Array[Rect2i] = []
 var windows_output_area := Rect2i()
 var next_windows_poll := 0
 var shell := Shell.new()
+var instance: SingleInstance
 var windows_view: TextureRect
 var windows_manager_screen := -1
 var windows_controls: GlassesControls
@@ -84,6 +86,11 @@ func _ready() -> void:
 	if testing:
 		settings_path = "user://smoke-layout-%d.cfg" % Time.get_ticks_usec()
 	var language_index := _load_language()
+	if OS.get_name() == "Linux" and not testing and DisplayServer.get_name() != "headless":
+		instance = SingleInstance.new(OS.get_environment("XDG_RUNTIME_DIR"))
+		if not instance.claim():
+			_refuse_second_instance()
+			return
 	if OS.get_name() in ["Linux", "Windows"]:
 		# The desktop manager is a responsive layout, with no 1000 × 620 design canvas.
 		var window := get_window()
@@ -144,6 +151,28 @@ func _ready() -> void:
 	_update_status()
 	if testing:
 		_smoke_test.call_deferred()
+
+
+func _refuse_second_instance() -> void:
+	set_process(false)
+	set_process_input(false)
+	theme = WorkspaceTheme.make()
+	ThemeDB.get_default_theme().merge_with(theme)
+	var window := get_window()
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_DISABLED
+	window.size = Vector2i(460, 190)
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(center)
+	var body := VBoxContainer.new()
+	body.custom_minimum_size.x = 400
+	body.add_theme_constant_override("separation", 12)
+	center.add_child(body)
+	body.add_child(Shell.label("RayLiminal is already open", &"CardTitle"))
+	body.add_child(Shell.paragraph("Use the window that is open, or close it first."))
+	var close := _button(Shell.button_row(body), "Close", get_tree().quit)
+	close.theme_type_variation = &"PrimaryButton"
+	close.grab_focus()
 
 
 func _build_workspace_page(page: VBoxContainer) -> void:
@@ -1115,6 +1144,8 @@ func _set_spacing(value: float) -> void:
 func _exit_tree() -> void:
 	if _driver_tracking_enabled():
 		driver_pose.stop()
+	if instance != null:
+		instance.release()
 
 
 func _notification(what: int) -> void:
@@ -1123,7 +1154,8 @@ func _notification(what: int) -> void:
 		driver_error = ""
 		if _driver_tracking_enabled():
 			driver_message = driver_pose.localized_message()
-		_update_status()
+		if displays != null:
+			_update_status()
 	if what == NOTIFICATION_WM_CLOSE_REQUEST and not save_timer.is_stopped():
 		_save_layout()
 

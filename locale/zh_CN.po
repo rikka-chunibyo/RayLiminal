@@ -1110,3 +1110,12 @@ msgstr "KDE 仍在使用旧版 RayLiminal 指针。注销之前，无法在眼�
 
 msgid "KDE was updated but is still running the old version. Until you log out, the mouse cannot reach your screens in the glasses."
 msgstr "KDE 已更新，但仍在使用旧版本。注销之前，鼠标无法移动到眼镜中的屏幕。"
+
+msgid "RayLiminal is already open"
+msgstr "RayLiminal 已打开"
+
+msgid "Use the window that is open, or close it first."
+msgstr "请使用已打开的窗口，或先将其关闭。"
+
+msgid "Close"
+msgstr "关闭"
