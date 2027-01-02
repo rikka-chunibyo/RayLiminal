@@ -156,7 +156,7 @@ func _build_setup() -> void:
 ## After an update the shortcut can point to a deleted version. This copy then takes it over.
 func _repair_shortcut() -> void:
 	var entry := OS.get_data_dir().path_join("applications/io.github.rikka_chunibyo.RayLiminal.desktop")
-	if OS.has_feature("template") and FileAccess.file_exists(entry) and is_shortcut_broken(FileAccess.get_file_as_string(entry)):
+	if OS.has_feature("template") and not "--smoke-test" in OS.get_cmdline_user_args() and FileAccess.file_exists(entry) and is_shortcut_broken(FileAccess.get_file_as_string(entry)):
 		_run_setup("--create-shortcut")
 
 

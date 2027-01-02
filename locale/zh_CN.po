@@ -1149,3 +1149,45 @@ msgstr "打开下载页面"
 
 msgid "You have version %s."
 msgstr "当前版本为 %s。"
+
+msgid "Update now"
+msgstr "立即更新"
+
+msgid "Downloading…"
+msgstr "正在下载…"
+
+msgid "Installing… RayLiminal restarts in a moment."
+msgstr "正在安装… RayLiminal 即将重新启动。"
+
+msgid "RayLiminal will restart. Save your work first, because apps on its screens will close."
+msgstr "RayLiminal 将重新启动。屏幕中的应用会关闭，请先保存工作。"
+
+msgid "RayLiminal will restart and its screens will close. Your apps stay open."
+msgstr "RayLiminal 将重新启动，其屏幕会关闭。应用会继续运行。"
+
+msgid "The update could not be installed. You still have version %s."
+msgstr "无法安装更新。当前版本仍为 %s。"
+
+msgid "The download did not finish. Check your internet connection and try again."
+msgstr "下载未完成。请检查网络连接后重试。"
+
+msgid "The update could not be started."
+msgstr "无法启动更新。"
+
+msgid "RayLiminal cannot change its own folder."
+msgstr "RayLiminal 无法更改自身所在的文件夹。"
+
+msgid "The folder for the new version already exists."
+msgstr "新版本的文件夹已存在。"
+
+msgid "The download does not match its checksum."
+msgstr "下载的文件与校验和不符。"
+
+msgid "The downloaded package is damaged."
+msgstr "下载的文件已损坏。"
+
+msgid "The new version does not start on this computer."
+msgstr "新版本无法在此电脑上启动。"
+
+msgid "The update could not be unpacked. Check the free disk space."
+msgstr "无法解压更新。请检查可用磁盘空间。"

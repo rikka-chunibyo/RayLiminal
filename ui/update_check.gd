@@ -1,8 +1,9 @@
 extends Node
-## Looks for a newer RayLiminal on GitHub, only when asked.
+## Looks for a newer RayLiminal on GitHub, only when asked, and offers to install it.
 
 const Shell = preload("res://ui/shell.gd")
 const Icons = preload("res://ui/icons.gd")
+const UpdateInstall = preload("res://ui/update_install.gd")
 const RELEASE_PAGE := "https://github.com/rikka-chunibyo/RayLiminal/releases/"
 # Not every release has a file for every system.
 const PACKAGES := {"Linux": "linux", "Windows": "windows", "Android": ".apk"}
@@ -13,6 +14,10 @@ var button := Button.new()
 var result := Shell.paragraph()
 var dialog: ConfirmationDialog
 var request := HTTPRequest.new()
+var installer := UpdateInstall.new()
+var restart_note := "RayLiminal will restart. Save your work first, because apps on its screens will close."
+var progress: ProgressBar
+var progress_text: Label
 
 
 func build(body: VBoxContainer) -> void:
@@ -21,6 +26,11 @@ func build(body: VBoxContainer) -> void:
 	request.body_size_limit = 4 * 1024 * 1024
 	request.request_completed.connect(_finish)
 	add_child(request)
+	installer.version = version
+	installer.progressed.connect(_install_progressed)
+	installer.installing.connect(_installing)
+	installer.failed.connect(_install_failed)
+	add_child(installer)
 	result.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
 	result.hide()
 	button.text = "Check for updates"
@@ -28,6 +38,9 @@ func build(body: VBoxContainer) -> void:
 	button.pressed.connect(check)
 	Shell.setting(body, "RayLiminal %s" % version, "", button)
 	body.add_child(result)
+	if OS.get_environment("RAYLIMINAL_UPDATE_FAILED") == "1":
+		OS.unset_environment("RAYLIMINAL_UPDATE_FAILED")
+		_report(tr("The update could not be installed. You still have version %s.") % version)
 
 
 func check() -> void:
@@ -69,12 +82,17 @@ static func newest(releases: Array, system: String) -> Dictionary:
 		var number := str(release.get("tag_name", "")).trim_prefix("v")
 		var page := str(release.get("html_url", ""))
 		var files: Variant = release.get("assets")
-		if not page.begins_with(RELEASE_PAGE) or not files is Array or not files.any(func(file: Variant) -> bool:
-				return file is Dictionary and str(file.get("name", "")).to_lower().contains(PACKAGES.get(system, ""))):
+		if not page.begins_with(RELEASE_PAGE) or not files is Array:
+			continue
+		var matching: Array = files.filter(func(file: Variant) -> bool:
+			return file is Dictionary and str(file.get("name", "")).to_lower().contains(PACKAGES.get(system, "")))
+		if matching.is_empty():
 			continue
 		if found.is_empty() or is_newer(number, found["version"]):
 			var notes: Variant = release.get("body")
-			found = {"version": number, "page": page, "notes": notes if notes is String else ""}
+			found = {"version": number, "page": page, "notes": notes if notes is String else "",
+				"package": str(matching[0].get("browser_download_url", "")),
+				"digest": str(matching[0].get("digest", "")).trim_prefix("sha256:")}
 	return found
 
 
@@ -104,13 +122,11 @@ func _show_release(release: Dictionary) -> void:
 		dialog.queue_free()
 	dialog = ConfirmationDialog.new()
 	dialog.title = tr("Update available")
-	dialog.ok_button_text = tr("Open download page")
 	dialog.cancel_button_text = tr("Later")
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 10)
 	dialog.add_child(column)
-	var heading := Shell.label(tr("RayLiminal %s is available.") % release["version"], &"CardTitle")
-	column.add_child(heading)
+	column.add_child(Shell.label(tr("RayLiminal %s is available.") % release["version"], &"CardTitle"))
 	column.add_child(Shell.label(tr("You have version %s.") % version, &"QuietLabel"))
 	var notes := RichTextLabel.new()
 	notes.bbcode_enabled = true
@@ -119,7 +135,59 @@ func _show_release(release: Dictionary) -> void:
 	notes.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	notes.visible = not notes.text.is_empty()
 	column.add_child(notes)
-	dialog.confirmed.connect(OS.shell_open.bind(release["page"]))
+	var open_page := OS.shell_open.bind(release["page"])
+	if installer.is_possible(release):
+		_offer_install(column, release)
+		dialog.add_button(tr("Open download page"), false, "page")
+		dialog.custom_action.connect(func(_action: StringName) -> void: open_page.call())
+	else:
+		dialog.ok_button_text = tr("Open download page")
+		dialog.confirmed.connect(open_page)
 	add_child(dialog)
-	var size := Vector2i(520, 420 if notes.visible else 160)
-	dialog.popup_centered_clamped(size, 0.9)
+	dialog.popup_centered_clamped(Vector2i(560, 440 if notes.visible else 200), 0.9)
+
+
+func _offer_install(column: VBoxContainer, release: Dictionary) -> void:
+	dialog.ok_button_text = tr("Update now")
+	dialog.dialog_hide_on_ok = false
+	progress_text = Shell.paragraph(tr(restart_note))
+	progress_text.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED
+	column.add_child(progress_text)
+	progress = ProgressBar.new()
+	progress.max_value = 1.0
+	progress.step = 0.001
+	progress.hide()
+	column.add_child(progress)
+	dialog.confirmed.connect(func() -> void:
+		dialog.get_ok_button().disabled = true
+		dialog.cancel_button_text = tr("Cancel")
+		button.disabled = true
+		progress.value = 0.0
+		progress.show()
+		progress_text.text = tr("Downloading…")
+		installer.start(release)
+	)
+	dialog.canceled.connect(func() -> void:
+		installer.cancel()
+		button.disabled = installer.worker != null
+	)
+
+
+func _install_progressed(fraction: float) -> void:
+	progress.value = fraction
+
+
+func _installing() -> void:
+	progress.value = 1.0
+	progress_text.text = tr("Installing… RayLiminal restarts in a moment.")
+	dialog.get_cancel_button().disabled = true
+
+
+func _install_failed(message: String) -> void:
+	button.disabled = false
+	_report(tr(message))
+	progress.hide()
+	progress_text.text = tr(message)
+	dialog.get_ok_button().disabled = false
+	dialog.get_cancel_button().disabled = false
+	dialog.cancel_button_text = tr("Later")

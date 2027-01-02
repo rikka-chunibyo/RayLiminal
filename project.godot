@@ -2,7 +2,7 @@ config_version=5
 
 [application]
 config/name="RayLiminal"
-config/version="0.6.7"
+config/version="0.6.8"
 config/icon="res://assets/rayliminal.png"
 boot_splash/show_image=false
 boot_splash/bg_color=Color(0.026, 0.036, 0.052, 1)

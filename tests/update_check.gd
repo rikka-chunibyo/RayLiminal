@@ -15,7 +15,8 @@ func check(name: String, passed: bool) -> void:
 
 func release(tag: String, file: String, changes := {}) -> Dictionary:
 	return {"tag_name": tag, "draft": false, "prerelease": false, "body": "## Fixes\n\n- **One** [link](https://example.com)",
-		"html_url": UpdateCheck.RELEASE_PAGE + "tag/" + tag, "assets": [{"name": file}]}.merged(changes, true)
+		"html_url": UpdateCheck.RELEASE_PAGE + "tag/" + tag, "assets": [{"name": file, "browser_download_url": UpdateCheck.UpdateInstall.DOWNLOADS + tag + "/" + file,
+			"digest": "sha256:" + "a".repeat(64)}]}.merged(changes, true)
 
 
 ## Answers one request like GitHub would.
@@ -51,6 +52,10 @@ func run() -> void:
 	check("newest for Linux", UpdateCheck.newest(releases, "Linux").get("version") == "2.0.0")
 	check("newest for Windows", UpdateCheck.newest(releases, "Windows").get("version") == "2.1.0")
 	check("nothing for Android", UpdateCheck.newest(releases, "Android").is_empty())
+	var found := UpdateCheck.newest(releases, "Linux")
+	check("package and checksum", UpdateCheck.UpdateInstall.has_package(found) and found["digest"] == "a".repeat(64))
+	for change: Dictionary in [{"digest": ""}, {"package": "https://example.com/a.tar.gz"}, {"version": "2.0/../x"}]:
+		check("not installable: %s" % change, not UpdateCheck.UpdateInstall.has_package(found.merged(change, true)))
 	check("notes are formatted", UpdateCheck.format_notes("## A\n- **b** [c](d) [x]") == "[font_size=18]A[/font_size]\n• [color=#36ecc7]b[/color] c [lb]x]")
 	check("the app knows its version", not str(ProjectSettings.get_setting("application/config/version", "")).is_empty())
 

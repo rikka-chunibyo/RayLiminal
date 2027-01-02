@@ -92,6 +92,13 @@ static func make() -> Theme:
 
 	theme.set_stylebox(&"normal", &"LineEdit", panel_box(Color("#0e1721"), 6, 8))
 	theme.set_stylebox(&"focus", &"LineEdit", focus_box(6))
+	var bar := control_box(MINT.darkened(0.45))
+	var track := control_box(Color("#0e1721"))
+	for box: StyleBoxFlat in [bar, track]:
+		box.content_margin_top = 2
+		box.content_margin_bottom = 2
+	theme.set_stylebox(&"fill", &"ProgressBar", bar)
+	theme.set_stylebox(&"background", &"ProgressBar", track)
 	theme.set_stylebox(&"panel", &"PopupMenu", panel_box(CARD, 8, 6))
 	theme.set_stylebox(&"hover", &"PopupMenu", control_box(Color("#29404f")))
 	theme.set_constant(&"v_separation", &"PopupMenu", 8)

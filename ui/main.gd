@@ -142,7 +142,7 @@ func _ready() -> void:
 	if displays is LinuxDisplays:
 		displays.login_needed_changed.connect(_update_login_notice)
 		shell.notice_action.pressed.connect(displays.log_out)
-	shell.open_page("workspace")
+	shell.open_page("settings" if updates.result.visible else "workspace")
 
 	save_timer.one_shot = true
 	save_timer.wait_time = 0.3
@@ -277,8 +277,17 @@ func _build_settings_page(page: VBoxContainer, language_index: int) -> void:
 	language.select(language_index)
 	language.item_selected.connect(_change_language)
 	Shell.setting(Shell.card(page, "Interface", "globe"), "Language", "", language)
+	if displays is LinuxDisplays and displays.managed_desktop:
+		updates.restart_note = "RayLiminal will restart and its screens will close. Your apps stay open."
+	updates.installer.ready_to_restart.connect(_close_for_update)
 	add_child(updates)
 	updates.build(Shell.card(page, "Updates", "download"))
+
+
+func _close_for_update() -> void:
+	if not save_timer.is_stopped():
+		_save_layout()
+	get_tree().quit()
 
 
 ## Setup replaced the pointer, but KWin keeps running the old one until the next login.
