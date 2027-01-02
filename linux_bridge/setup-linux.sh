@@ -153,6 +153,9 @@ setup_kwin_pointer() {
         load_kwin_pointer
         return
     fi
+    # KWin keeps the code of an effect it has loaded, even after the file is replaced.
+    local was_loaded
+    was_loaded="$(pointer_loaded)"
     version="$(cat -- "$bundle/kwin-version.txt" 2>/dev/null || true)"
     if [[ "$version" == "$current" ]] && pointer_matches "$bundle/rayliminal-pointer.so" "$current"; then
         as_root install -D -m 0644 -- "$bundle/rayliminal-pointer.so" "$plugin"
@@ -160,6 +163,14 @@ setup_kwin_pointer() {
         build_and_install_pointer "$current" "$plugin"
     fi
     load_kwin_pointer
+    if [[ "$was_loaded" == '(true,)' ]]; then
+        echo 'KDE spatial pointer updated. Log out and back in to start using it.'
+    fi
+}
+
+pointer_loaded() {
+    gdbus call --session --dest org.kde.KWin --object-path /Effects \
+        --method org.kde.kwin.Effects.isEffectLoaded rayliminal-pointer 2>/dev/null || true
 }
 
 pointer_matches() {
@@ -171,7 +182,10 @@ from pathlib import Path
 
 filename, version = sys.argv[1:]
 iid = b"org.kde.kwin.EffectPluginFactory" + version.encode("ascii")
-sys.exit(0 if re.search(re.escape(iid) + rb"(?![.0-9A-Za-z_+-])", Path(filename).read_bytes()) else 1)
+effect = Path(filename).read_bytes()
+# The same text is in spatial_pointer.cpp.
+current = b"RayLiminalPointerRevision=2\0" in effect
+sys.exit(0 if current and re.search(re.escape(iid) + rb"(?![.0-9A-Za-z_+-])", effect) else 1)
 PYTHON
 }
 
@@ -208,8 +222,7 @@ load_kwin_pointer() {
     kwriteconfig6 --file kwinrc --group Plugins --key rayliminal-pointerEnabled true
     gdbus call --session --dest org.kde.KWin --object-path /Effects \
         --method org.kde.kwin.Effects.loadEffect rayliminal-pointer >/dev/null
-    if [[ "$(gdbus call --session --dest org.kde.KWin --object-path /Effects \
-        --method org.kde.kwin.Effects.isEffectLoaded rayliminal-pointer)" != '(true,)' ]]; then
+    if [[ "$(pointer_loaded)" != '(true,)' ]]; then
         echo 'KWin could not load the installed RayLiminal pointer effect. Check the KDE session log.' >&2
         return 1
     fi

@@ -354,6 +354,14 @@ func home(index: int) -> Vector2:
 	return Vector2(ceili(column / 2.0) * (-1 if column % 2 == 1 else 1) * spacing, height * (1 if row % 2 == 1 else -1))
 
 
+## Where a window belongs in the layout and how large it looks there, in degrees with y up.
+## This leaves out where a following window is right now.
+func footprint(index: int) -> Dictionary:
+	var place := _shortest(_place(index))
+	var seen := _seen_size(index)
+	return {"x": place.x, "y": place.y, "width": rad_to_deg(2.0 * atan(seen.x)), "height": rad_to_deg(2.0 * atan(seen.y))}
+
+
 static func _angular_height(height: float) -> float:
 	return rad_to_deg(2.0 * atan(height / 2.0 / DISTANCE))
 

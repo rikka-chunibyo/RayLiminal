@@ -5,6 +5,7 @@
 #include <kwin/input_event.h>
 #include <kwin/pointer_input.h>
 #include <kwin/window.h>
+#include <kwin/wayland/seat.h>
 #include <kwin/wayland_server.h>
 #include <QPointer>
 #include <kwin/workspace.h>
@@ -28,6 +29,10 @@
 namespace KWin {
 namespace {
 constexpr auto maxAgeMs = 700;
+constexpr auto activeMs = 16;
+constexpr auto idleMs = 250;
+// setup-linux.sh looks for this text in an installed effect. Raise both numbers when the effect changes.
+[[gnu::used]] const char revision[] = "RayLiminalPointerRevision=2";
 constexpr auto sceneTitle = "RayLiminal Spatial Output";
 
 struct Panel
@@ -48,12 +53,13 @@ class SpatialPointer final : public Effect, public InputEventFilter
 
 public:
     SpatialPointer()
-        : InputEventFilter(InputFilterOrder::Effects)
+        // KWin's drag-and-drop filter consumes motion and the button release. Remap before it runs.
+        : InputEventFilter(InputFilterOrder::ScreenEdge)
         , m_directory(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation))
     {
         input()->installInputEventFilter(this);
         connect(&m_update, &QTimer::timeout, this, &SpatialPointer::updateLayout);
-        m_update.start(16);
+        m_update.start(idleMs);
         connect(workspace(), &Workspace::windowActivated, this, [this](Window *window) {
             if (!m_scene || !window || !window->output()) {
                 return;
@@ -100,17 +106,30 @@ public:
         m_position.setY(std::clamp(m_position.y(), 0.0, std::max(0.0, scene.height() - 1)));
 
         const QPointF uv(m_position.x() / scene.width(), m_position.y() / scene.height());
+        const bool carrying = isCarrying();
+        if (carrying && m_dragOutput.isEmpty()) {
+            m_dragOutput = m_currentOutput; // A move that started from the keyboard.
+        } else if (!carrying && !m_pressed) {
+            m_dragOutput.clear();
+        }
         const Panel *target = nullptr;
+        const Panel *held = nullptr;
         for (const Panel &panel : m_panels) {
-            if (m_pressed) {
-                if (panel.output == m_dragOutput) {
-                    target = &panel;
-                    break;
-                }
-            } else if (uv.y() < m_toolbarStart && QRectF(0, 0, 1, 1).contains(panel.toPanel.map(uv))) {
+            if ((m_pressed || carrying) && panel.output == m_dragOutput) {
+                held = &panel;
+            }
+            // A window or file can cross to another screen. Other drags stay where they started.
+            const bool available = carrying ? !panel.output.isEmpty() : !m_pressed && uv.y() < m_toolbarStart;
+            if (available && QRectF(0, 0, 1, 1).contains(panel.toPanel.map(uv))) {
                 target = &panel;
                 break;
             }
+        }
+        if (!target) {
+            target = held; // Between the screens, wait at the edge of the last one.
+        } else if (carrying && target->output != m_dragOutput) {
+            m_dragOutput = target->output;
+            recordInteraction(m_dragOutput);
         }
         QPointF destination = scene.topLeft() + m_position;
         m_currentOutput.clear();
@@ -159,6 +178,12 @@ public:
     }
 
 private:
+    static bool isCarrying()
+    {
+        const Window *moving = workspace()->moveResizeWindow();
+        return (moving && moving->isInteractiveMove()) || waylandServer()->seat()->isDragPointer();
+    }
+
     void recordInteraction(const QString &output)
     {
         if (!output.isEmpty()) {
@@ -214,6 +239,14 @@ private:
         m_dragOutput.clear();
     }
 
+    void stopRouting()
+    {
+        release();
+        m_scene = nullptr;
+        QFile::remove(statusPath());
+        m_update.setInterval(idleMs); // KWin runs all day. Look less often while nothing needs the effect.
+    }
+
     void updateLayout()
     {
         if (m_directory.isEmpty()) {
@@ -224,9 +257,7 @@ private:
         const auto now = QDateTime::currentMSecsSinceEpoch();
         if (now - info.lastModified().toMSecsSinceEpoch() > maxAgeMs || effects->isScreenLocked()
                 || !file.open(QIODevice::ReadOnly)) {
-            release();
-            m_scene = nullptr;
-            QFile::remove(statusPath());
+            stopRouting();
             return;
         }
         const auto layout = QJsonDocument::fromJson(file.read(65536)).object();
@@ -236,9 +267,7 @@ private:
                 && window->isFullScreen();
         });
         if (!scene || scene->frameGeometry().isEmpty()) {
-            release();
-            m_scene = nullptr;
-            QFile::remove(statusPath());
+            stopRouting();
             return;
         }
         if (m_scene != scene) {
@@ -246,6 +275,7 @@ private:
             m_interactionStamp = 0;
         }
         m_scene = scene;
+        m_update.setInterval(activeMs);
         m_sceneOrigin = scene->frameGeometry().topLeft();
         m_toolbarStart = layout.value("toolbar_start").toDouble(0.9);
         m_panels.clear();

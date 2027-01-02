@@ -994,11 +994,11 @@ msgstr "Windows 虚拟屏幕已断开。"
 msgid "KDE pointer needs an update"
 msgstr "KDE 指针需要更新"
 
-msgid "KWin %s is running. Rebuild the RayLiminal pointer for this version?"
-msgstr "KWin %s 已启动。是否为此版本重新安装 RayLiminal 指针?"
+msgid "The RayLiminal pointer needs an update for KWin %s. Install it now?"
+msgstr "RayLiminal 指针需要针对 KWin %s 更新。是否立即安装?"
 
-msgid "Rebuild"
-msgstr "重新安装"
+msgid "Update"
+msgstr "更新"
 
 msgid "Later"
 msgstr "以后"

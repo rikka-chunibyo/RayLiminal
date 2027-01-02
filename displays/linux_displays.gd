@@ -22,6 +22,9 @@ const FRAME_HEADER := 20
 var switch_key := ""
 var switch_serial := 0
 var published_input_side: Dictionary = {}
+var next_arrangement_check := 0
+var seen_arrangement := ""
+var published_arrangement := ""
 var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
 var presented_connector := ""
@@ -143,10 +146,10 @@ func _poll_pointer_update() -> void:
 		return
 	var dialog := ConfirmationDialog.new()
 	dialog.title = tr("KDE pointer needs an update")
-	dialog.dialog_text = tr("KWin %s is running. Rebuild the RayLiminal pointer for this version?") % version
+	dialog.dialog_text = tr("The RayLiminal pointer needs an update for KWin %s. Install it now?") % version
 	dialog.get_label().autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	dialog.get_label().custom_minimum_size.x = 400
-	dialog.ok_button_text = tr("Rebuild")
+	dialog.ok_button_text = tr("Update")
 	dialog.cancel_button_text = tr("Later")
 	dialog.confirmed.connect(func() -> void:
 		dialog.queue_free()
@@ -872,10 +875,40 @@ func _publish_input_side() -> void:
 			published_input_side = state
 
 
+## Tell the worker where the screens are, so that KDE's display layout can match. Wait until they rest.
+func _publish_arrangement() -> void:
+	var now := Time.get_ticks_msec()
+	if not managed_desktop or now < next_arrangement_check or not spatial_output.visible or spatial_output.controls.dragging != 0:
+		return
+	next_arrangement_check = now + 400
+	var screens_in_view: Array[Dictionary] = []
+	for index in range(panel_ids.size()):
+		if not workspace.panels[index].visible:
+			return # One window is maximized for now. Its place is not its own.
+		var monitor := instance_dir.path_join("panel-%d/monitor-name" % panel_ids[index])
+		if panel_ids[index] in desktop_monitors and FileAccess.file_exists(monitor):
+			var entry: Dictionary = workspace.footprint(index)
+			entry["output"] = FileAccess.get_file_as_string(monitor)
+			screens_in_view.append(entry)
+	var arrangement := JSON.stringify(screens_in_view)
+	var resting := arrangement == seen_arrangement
+	seen_arrangement = arrangement
+	if not resting or arrangement == published_arrangement:
+		return
+	var path := instance_dir.path_join("arrangement.json")
+	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
+	if file:
+		file.store_string(arrangement)
+		file.close()
+		if DirAccess.rename_absolute(path + ".tmp", path) == OK:
+			published_arrangement = arrangement
+
+
 func _process(_delta: float) -> void:
 	_poll_switch()
 	_update_spatial_pointer()
 	_publish_input_side()
+	_publish_arrangement()
 	var state: Variant
 	var state_path := instance_dir.path_join("status.json")
 	if FileAccess.file_exists(state_path):
@@ -952,6 +985,7 @@ func _clear_backend() -> void:
 	active.clear()
 	frame_ids.clear()
 	published_input_side.clear()
+	published_arrangement = ""
 	source_sizes.clear()
 	panel_sizes.clear()
 	desktop_windows.clear()

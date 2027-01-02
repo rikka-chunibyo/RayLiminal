@@ -885,6 +885,52 @@ class InputSwitch:
             return SWITCH_KEY
 
 
+class ScreenArranger:
+    """Keep KDE's display layout like the one in the glasses, so windows and the mouse cross where they look adjacent."""
+
+    SETTLE_SECONDS = 5  # After that, a change made in KDE's own display settings stays.
+
+    def __init__(self, workspace, directory):
+        self.workspace, self.path = workspace, directory / "arrangement.json"
+        self.outputs = []
+        self.wanted = None
+        self.tries = 0
+        self.until = self.next_try = 0
+        self.stop = workspace.watch_geometry(self.receive)
+
+    def receive(self, outputs):
+        self.outputs = outputs
+
+    def target(self, panels):
+        from kwin_workspace import VIRTUAL_PREFIX, arrange
+
+        virtual = {output["name"]: output for output in self.outputs if output["name"].startswith(VIRTUAL_PREFIX)}
+        normal = [output for output in self.outputs if output["name"] not in virtual]
+        # While a screen is being added or removed, the two lists differ.
+        if not panels or not normal or sorted(virtual) != sorted(panel["output"] for panel in panels):
+            return None
+        last = max(normal, key=lambda output: output["x"] + output["width"])
+        sizes = {name: (output["width"], output["height"]) for name, output in virtual.items()}
+        return arrange(panels, sizes, (last["x"] + last["width"], last["y"]))
+
+    def check(self):
+        try:
+            wanted = self.target(json.loads(self.path.read_text()))
+        except (OSError, ValueError, TypeError, KeyError, ZeroDivisionError):
+            return
+        now = time.monotonic()
+        if wanted != self.wanted:
+            self.wanted, self.tries = wanted, 0
+            self.until, self.next_try = now + self.SETTLE_SECONDS, now
+        if not wanted or self.tries >= 3 or not self.next_try <= now < self.until:
+            return
+        current = {output["name"]: (output["x"], output["y"]) for output in self.outputs}
+        if any(current[name] != place for name, place in wanted.items()):
+            self.tries += 1
+            self.workspace.move_outputs(wanted)
+            self.next_try = time.monotonic() + 1
+
+
 def run_shortcuts(portal, directory, parent):
     from kwin_workspace import SHORTCUTS, Workspace
 
@@ -904,12 +950,25 @@ def run_shortcuts(portal, directory, parent):
         elif event == "unavailable":
             portal.cancel(None)
 
-    timer = portal.glib.timeout_add(100, switch.check)
+    arranger = None
+    try:
+        arranger = ScreenArranger(workspace, directory)
+    except (RuntimeError, portal.glib.Error) as error:
+        print(f"Matching the KDE display layout failed: {error}", file=sys.stderr)
+
+    def check():
+        if arranger:
+            arranger.check()
+        return switch.check()
+
+    timer = portal.glib.timeout_add(100, check)
     try:
         workspace.run(SHORTCUTS, {"pid": parent}, on_event=on_event)
     finally:
         portal.glib.source_remove(timer)
         switch.place_windows(None)
+        if arranger:
+            arranger.stop()
         (directory / "release-ready").unlink(missing_ok=True)
 
 

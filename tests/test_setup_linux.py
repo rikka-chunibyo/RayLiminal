@@ -62,9 +62,18 @@ class PointerAndShortcutTests(unittest.TestCase):
     def test_kwin_version_must_match_the_plugin_iid_exactly(self):
         with tempfile.TemporaryDirectory() as name:
             effect = Path(name) / "rayliminal-pointer.so"
-            effect.write_bytes(b"header\x00org.kde.kwin.EffectPluginFactory6.6.70\x03metadata")
+            effect.write_bytes(b"RayLiminalPointerRevision=2\x00org.kde.kwin.EffectPluginFactory6.6.70\x03metadata")
             self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.7").returncode, 1)
             self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.70").returncode, 0)
+            effect.write_bytes(b"org.kde.kwin.EffectPluginFactory6.6.70\x03metadata")
+            self.assertEqual(self.run_option("--check-kwin-pointer", str(effect), "6.6.70").returncode, 1,
+                             "an effect from an older RayLiminal needs an update")
+
+    def test_the_effect_has_the_revision_that_setup_expects(self):
+        marker = "RayLiminalPointerRevision="
+        revisions = {(BRIDGE / name).read_text().split(marker)[1][0]
+                     for name in ("setup-linux.sh", "kwin_effect/spatial_pointer.cpp")}
+        self.assertEqual(len(revisions), 1)
 
     def test_pointer_update_waits_for_the_new_kwin_session(self):
         with tempfile.TemporaryDirectory() as name:
@@ -93,10 +102,10 @@ class PointerAndShortcutTests(unittest.TestCase):
                                         env=env, capture_output=True, text=True, timeout=3, check=True)
                 return result.stdout.strip()
 
-            effect.write_bytes(b"org.kde.kwin.EffectPluginFactory6.6.7\x00")
+            effect.write_bytes(b"RayLiminalPointerRevision=2\x00org.kde.kwin.EffectPluginFactory6.6.7\x00")
             self.assertEqual(probe("6.6.7"), "")
             self.assertEqual(probe("6.6.8"), "6.6.8")
-            effect.write_bytes(b"org.kde.kwin.EffectPluginFactory6.6.8\x00")
+            effect.write_bytes(b"RayLiminalPointerRevision=2\x00org.kde.kwin.EffectPluginFactory6.6.8\x00")
             self.assertEqual(probe("6.6.8"), "")
             effect.unlink()
             self.assertEqual(probe("6.6.8"), "")

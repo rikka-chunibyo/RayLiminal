@@ -1,8 +1,12 @@
 """Arrange portal-created KWin outputs with small KWin scripts."""
 
+import contextlib
+import fcntl
 import json
+import os
 from pathlib import Path
 import re
+import statistics
 import subprocess
 import tempfile
 import time
@@ -28,6 +32,21 @@ if (output) {
     output.scaleChanged.connect(report);
     report();
 }
+"""
+
+WATCH_GEOMETRY = """
+let watched = [];
+const report = () => send(workspace.screens.map(({name, geometry: area}) =>
+    ({name, x: area.x, y: area.y, width: area.width, height: area.height})));
+const watch = () => {
+    for (const output of workspace.screens) {
+        if (!watched.includes(output)) output.geometryChanged.connect(report);
+    }
+    watched = [...workspace.screens];
+    report();
+};
+workspace.screensChanged.connect(watch);
+watch();
 """
 
 # The three kinds of outputs: our virtual ones, the one that shows the glasses view, and normal ones.
@@ -187,6 +206,57 @@ if (area && !(pointer.x >= area.x && pointer.x < area.x + area.width
 send(result);
 """
 
+
+
+def arrange(panels, sizes, origin):
+    """Place monitors like the windows in the glasses, without gaps that would stop the mouse.
+
+    Panels have their middle and size in degrees, with y up. Sizes and the result are in desktop pixels.
+    """
+    rows = []
+    for panel in sorted(panels, key=lambda panel: -panel["y"]):
+        row = rows[-1] if rows else []
+        level = statistics.mean(other["y"] for other in row) if row else 0
+        if row and level - panel["y"] < min(other["height"] for other in (*row, panel)) / 2:
+            row.append(panel)
+        else:
+            rows.append([panel])
+    scale = statistics.median(sizes[panel["output"]][0] / panel["width"] for panel in panels)
+    places = {}
+    top = 0
+    above = None
+    for row in rows:
+        row.sort(key=lambda panel: panel["x"])
+        widths = [sizes[panel["output"]][0] for panel in row]
+        height = max(sizes[panel["output"]][1] for panel in row)
+        starts = [sum(widths[:index]) for index in range(len(row))]
+        left = statistics.mean(panel["x"] * scale - width / 2 - start
+                               for panel, width, start in zip(row, widths, starts))
+        if above:
+            # Line up with the row above if they nearly do, and always share an edge with it.
+            nearest = min((edge - left - start for edge in above for start in starts), key=abs)
+            if abs(nearest) < 0.15 * min(widths):
+                left += nearest
+            share = min(widths[0], widths[-1], above[-1] - above[0]) / 2
+            left = min(max(left, above[0] + share - sum(widths)), above[-1] - share)
+        for panel, start in zip(row, starts):
+            inset = (height - sizes[panel["output"]][1]) // 2
+            places[panel["output"]] = (left + start, top + inset)
+        above = [left + start for start in (*starts, sum(widths))]
+        top += height
+    shift = min(x for x, _ in places.values())
+    return {output: (origin[0] + round(x - shift), origin[1] + y) for output, (x, y) in places.items()}
+
+
+@contextlib.contextmanager
+def display_settings():
+    """kscreen-doctor writes back the settings of all monitors, so let one process change them at a time."""
+    path = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / f"rayliminal-displays-{os.getuid()}.lock"
+    with open(path, "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 class Workspace:
     def __init__(self, portal, directory):
         self.portal = portal
@@ -303,17 +373,35 @@ class Workspace:
         """Replace the rotation and scale that Plasma remembered for our own virtual monitor."""
         if not output.startswith(VIRTUAL_PREFIX):
             return
+        self.change_outputs({output: (f"rotation.{rotation}", "scale.1")})
+
+    def move_outputs(self, places):
+        self.change_outputs({output: (f"position.{x},{y}",) for output, (x, y) in places.items()})
+
+    def watch_geometry(self, changed):
+        """Report the place and size of all outputs now and after every change."""
+        return self.start(WATCH_GEOMETRY, None, changed, "rayliminal-geometry")
+
+    @staticmethod
+    def change_outputs(changes):
+        """Change settings of our own virtual monitors. Without success they stay as they are."""
+        changes = {output: settings for output, settings in changes.items() if output.startswith(VIRTUAL_PREFIX)}
+        if not changes:
+            return
         try:
-            listing = subprocess.run(["kscreen-doctor", "-o"], capture_output=True, text=True, timeout=5).stdout
-            # The name can contain dots, which kscreen-doctor uses as separators. The UUID has none.
-            found = re.findall(rf"^Output: \d+ {re.escape(output)} ([^\s.]+)$",
-                               re.sub(r"\x1b\[[\d;]*m", "", listing), re.MULTILINE)
-            if len(found) == 1:
-                subprocess.run(["kscreen-doctor", f"output.{found[0]}.rotation.{rotation}",
-                                f"output.{found[0]}.scale.1"],
-                               capture_output=True, timeout=5)
+            with display_settings():
+                listing = subprocess.run(["kscreen-doctor", "-o"], capture_output=True, text=True, timeout=5).stdout
+                listing = re.sub(r"\x1b\[[\d;]*m", "", listing)
+                command = []
+                for output, settings in changes.items():
+                    # The name can contain dots, which kscreen-doctor uses as separators. The UUID has none.
+                    found = re.findall(rf"^Output: \d+ {re.escape(output)} ([^\s.]+)$", listing, re.MULTILINE)
+                    if len(found) == 1:
+                        command += [f"output.{found[0]}.{setting}" for setting in settings]
+                if command:
+                    subprocess.run(["kscreen-doctor", *command], capture_output=True, timeout=5)
         except (OSError, subprocess.SubprocessError):
-            pass  # The window then takes the shape of the turned monitor.
+            pass
 
     def forget_old_shortcut(self):
         """Older versions wanted Meta+Shift+Escape, which KWin 6.6 has itself, so the entry in KDE has no key."""
