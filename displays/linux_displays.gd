@@ -132,7 +132,9 @@ func _query_pointer_update(source: String) -> String:
 	if source.is_empty():
 		return ""
 	var output: Array = []
-	if OS.execute("bash", ["-c", source, "rayliminal-setup", "--pointer-update"], output) != 0:
+	# Godot passes this through sh without escaping, so the script itself must not appear in it.
+	var encoded := Marshalls.raw_to_base64(source.to_utf8_buffer())
+	if OS.execute("bash", ["-c", "echo %s | base64 -d | bash -s -- --pointer-update" % encoded], output) != 0:
 		return ""
 	return "".join(output).strip_edges()
 

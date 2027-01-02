@@ -31,7 +31,11 @@ func run() -> void:
 		await process_frame
 	if grown <= tall or displays.setup_dialog.size.y > tall:
 		failures.append("does not follow its text: %d, %d, %d" % [tall, grown, displays.setup_dialog.size.y])
-	print("Setup dialog size: ", "passed" if failures.is_empty() else failures)
+	# The script must reach bash unchanged, with its quotes and substitutions.
+	var script := 'if [[ "$1" == "--pointer-update" ]]; then\n\tprintf "%s" "$(echo "6.6.8")"\nfi\n'
+	if displays._query_pointer_update(script) != "6.6.8":
+		failures.append("the pointer update check does not run")
+	print("Setup dialog size and pointer update check: ", "passed" if failures.is_empty() else failures)
 	displays.preview.free()
 	displays.free()
 	quit(0 if failures.is_empty() else 1)

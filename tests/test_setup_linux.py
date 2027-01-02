@@ -110,6 +110,38 @@ class PointerAndShortcutTests(unittest.TestCase):
             effect.unlink()
             self.assertEqual(probe("6.6.8"), "")
 
+    def test_shortcut_is_not_added_beside_another_launcher(self):
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            app = folder / "RayLiminal-1"
+            app.mkdir()
+            (app / "RayLiminal.x86_64").write_text("#!/bin/sh\n")
+            (app / "RayLiminal.x86_64").chmod(0o755)
+            (app / "rayliminal.png").touch()
+            (folder / "current").symlink_to(app)
+            launchers = folder / "data/applications"
+            launchers.mkdir(parents=True)
+            own = launchers / "io.github.rikka_chunibyo.RayLiminal.desktop"
+            other = launchers / "RayLiminal.desktop"
+
+            def create():
+                result = self.run_option("--create-shortcut", "", "", str(app / "RayLiminal.x86_64"),
+                                         XDG_DATA_HOME=str(folder / "data"), XDG_DATA_DIRS=str(folder / "system"))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout.strip()
+
+            entry = f"[Desktop Entry]\nName=RayLiminal\nExec={folder}/current/RayLiminal.x86_64\n"
+            other.write_text(entry)
+            (launchers / "broken.desktop").write_bytes(b"\xff not a launcher")
+            self.assertEqual(create(), "RayLiminal is already in the app launcher.")
+            self.assertFalse(own.exists())
+            for unrelated in (entry + "NoDisplay=true\n", "[Desktop Entry]\nExec=/bin/true\n"):
+                own.unlink(missing_ok=True)
+                other.write_text(unrelated)
+                self.assertEqual(create(), "RayLiminal shortcut created.")
+                self.assertTrue(own.exists())
+            self.assertEqual(create(), "RayLiminal shortcut created.", "its own entry can be refreshed")
+
     def test_unmanaged_non_file_shortcut_is_not_opened_or_removed(self):
         with tempfile.TemporaryDirectory() as name:
             directory = Path(name) / "applications"

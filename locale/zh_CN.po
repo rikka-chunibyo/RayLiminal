@@ -985,6 +985,9 @@ msgstr "移除启动项"
 msgid "RayLiminal shortcut created."
 msgstr "已创建 RayLiminal 启动项。"
 
+msgid "RayLiminal is already in the app launcher."
+msgstr "应用启动器中已有 RayLiminal。"
+
 msgid "RayLiminal shortcut removed."
 msgstr "已移除 RayLiminal 启动项。"
 

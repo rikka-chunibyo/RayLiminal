@@ -231,8 +231,10 @@ load_kwin_pointer() {
 
 desktop_shortcut() {
     python3 - "$1" "$2" <<'PYTHON'
+import configparser
 import os
 from pathlib import Path
+import shlex
 import sys
 import tempfile
 
@@ -254,6 +256,25 @@ app = Path(executable)
 icon = app.with_name("rayliminal.png")
 if not app.is_absolute() or not app.is_file() or not os.access(app, os.X_OK) or not icon.is_file():
     sys.exit("Keep the executable and bundled icon together to create a shortcut.")
+
+def opens_app(path):
+    """Whether another visible launcher already starts this copy of RayLiminal, also through a link."""
+    launcher = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        launcher.read_string(path.read_text(encoding="utf-8"))
+        section = launcher["Desktop Entry"]
+        if "true" in (section.get("NoDisplay", ""), section.get("Hidden", "")):
+            return False
+        command = shlex.split(section.get("Exec", ""))
+        return bool(command) and os.path.isabs(command[0]) and os.path.samefile(command[0], app)
+    except (OSError, ValueError, KeyError, configparser.Error):
+        return False
+
+folders = [data] + [Path(name) for name in (os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share").split(":") if name]
+if any(path != entry and path.is_file() and opens_app(path)
+       for folder in folders for path in (folder / "applications").glob("*.desktop")):
+    print("RayLiminal is already in the app launcher.")
+    sys.exit(0)
 
 def field(value):
     return value.replace(chr(92), chr(92) * 2).replace(chr(10), chr(92) + "n").replace(chr(13), chr(92) + "r").replace(chr(9), chr(92) + "t")
