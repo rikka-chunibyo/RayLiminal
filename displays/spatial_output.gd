@@ -29,6 +29,8 @@ func _ready() -> void:
 	set_process(false)
 
 
+## Without fullscreen, KWin moves the window to its monitor and makes it as large. Until then it is too small to see,
+## because it can open on any monitor.
 func present(preview: Viewport, screen: int, fullscreen := true) -> void:
 	source = preview.get_camera_3d()
 	if source == null:
@@ -39,7 +41,7 @@ func present(preview: Viewport, screen: int, fullscreen := true) -> void:
 	borderless = true
 	initial_position = Window.WINDOW_INITIAL_POSITION_ABSOLUTE
 	position = DisplayServer.screen_get_position(screen)
-	size = DisplayServer.screen_get_size(screen)
+	size = DisplayServer.screen_get_size(screen) if fullscreen else Vector2i.ONE
 	_sync_camera()
 	show()
 	# Position the native window before entering fullscreen on its monitor.

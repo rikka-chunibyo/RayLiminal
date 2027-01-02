@@ -696,6 +696,7 @@ def main(instance, parent):
     x11 = None
     slots = {}
     failed = set()
+    removals = 0
     last_status = display_status("Linux display backend ready.")
     quitting = False
     release_helper = None
@@ -728,6 +729,7 @@ def main(instance, parent):
         while not quitting and os.getppid() == parent:
             if release_request.exists():
                 release_request.unlink(missing_ok=True)
+                removals += 1
                 for index, slot in list(slots.items()):
                     if isinstance(slot, DesktopCapture) and slot.managed:
                         slot.close()
@@ -901,7 +903,7 @@ def main(instance, parent):
                                                           if isinstance(panel, DesktopCapture) and not panel.managed),
                                 "desktop_monitors": sorted(i for i, panel in slots.items()
                                                            if isinstance(panel, DesktopCapture) and panel.managed and panel.ready),
-                                "failed": sorted(failed)}).encode()
+                                "failed": sorted(failed), "removals": removals}).encode()
             status = instance / "status.json"
             if not status.exists() or status.read_bytes() != state:
                 atomic_write(status, state)

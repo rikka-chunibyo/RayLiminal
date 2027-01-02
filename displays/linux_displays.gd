@@ -2,6 +2,7 @@ extends "res://displays/display_panels.gd"
 
 signal tracking_setup_changed
 signal login_needed_changed
+signal screens_removed
 
 const Workspace = preload("res://spatial/spatial_workspace.gd")
 const SpatialOutput = preload("res://displays/spatial_output.gd")
@@ -30,12 +31,16 @@ var published_arrangement := ""
 var panel_sizes: Dictionary[int, Vector2i] = {}
 var presented_screen := Rect2i()
 var presented_connector := ""
+var was_input_away := false
 var placement_pid := 0
 var pending_placement := ""
 var screen_topology: Array[Rect2i] = []
 var physical_connectors: Dictionary = {}
+var monitor_edids: Dictionary = {}
 var connector_query: Thread
 var queried_topology: Array[Rect2i] = []
+# What Godot said when screen_topology was made from it.
+var known_topology: Array[Rect2i] = []
 var connector_failures := 0
 
 var status := Label.new()
@@ -70,6 +75,7 @@ var active: Array = []
 var desktop_windows: Array = []
 var desktop_monitors: Array = []
 var failed_launches: Array = []
+var removals := 0
 # Screens that the worker was never asked for.
 var refused_launches: Array[int] = []
 var spatial_input_tick := 0
@@ -437,22 +443,28 @@ func _present() -> void:
 		_list_screens()
 		return
 	if _needs_kwin_placement() or target != get_window().current_screen:
-		remember_output("linux", {"size": screen_topology[target].size, "connector": _connector(target)})
+		_remember_screen(target)
 	else:
 		remember_output("linux", null)
 	_present_screen(target)
 
 
-func _present_screen(target: int) -> void:
-	presented_screen = _screen_area(target)
+func _remember_screen(screen: int) -> void:
+	var connector := _connector(screen)
+	remember_output("linux", {"size": screen_topology[screen].size, "connector": connector,
+		"edid": monitor_edids.get(connector, "")})
+
+
+func _present_screen(target: int, away := false) -> void:
+	presented_screen = screen_topology[target]
 	presented_connector = _connector(target)
 	var place_with_kwin := _needs_kwin_placement() and not presented_connector.is_empty()
 	spatial_output.present(preview, target, not place_with_kwin)
 	if place_with_kwin:
 		pending_placement = presented_connector
 		_poll_placement()
-	spatial_output.is_input_away = false
-	spatial_output.controls.set_away("")
+	spatial_output.is_input_away = away
+	spatial_output.controls.set_away(_away_text() if away else "")
 	switch_serial += 1
 	if managed_desktop:
 		# The shortcut must work before the first screen is added, because the pointer is already held.
@@ -472,6 +484,7 @@ func _poll_placement() -> void:
 		var result_path := instance_dir.path_join("presentation-result.json")
 		var result: Variant = JSON.parse_string(FileAccess.get_file_as_string(result_path)) if FileAccess.file_exists(result_path) else null
 		if spatial_output.visible and pending_placement.is_empty() and (not result is Dictionary or not result.get("placed", false)):
+			spatial_output.size = presented_screen.size
 			spatial_output.controls.show_notice("KDE could not move the presentation to the selected display.")
 	if not spatial_output.visible:
 		pending_placement = ""
@@ -500,26 +513,36 @@ func _restore_output() -> void:
 		if kept >= 0:
 			# Wayland reports screen zero regardless of where KWin placed the window.
 			if screen_topology[kept] != presented_screen:
-				_present_screen(kept)
+				_present_screen(kept, spatial_output.is_input_away)
 		else:
-			spatial_output.stop(false)
-			published_input_side.clear()
-			DirAccess.remove_absolute(OS.get_environment("XDG_RUNTIME_DIR").path_join("rayliminal-spatial-layout.json"))
+			_lose_output()
 		return
 	var target: Variant = preferred_output("linux")
 	if target is Dictionary:
 		var candidates := matching_outputs(screen_topology, physical_connectors,
 			target.get("connector", ""), target.get("size", Vector2i.ZERO),
-			-1 if _needs_kwin_placement() else get_window().current_screen)
+			-1 if _needs_kwin_placement() else get_window().current_screen, Rect2i(),
+			monitor_edids, target.get("edid", ""))
 		if candidates.size() == 1:
-			_present_screen(candidates[0])
+			if target.get("edid", "").is_empty():
+				# Older versions only saved the port.
+				_remember_screen(candidates[0])
+			_present_screen(candidates[0], was_input_away)
+
+
+## The display is gone, but stays remembered. The view opens again when it is back.
+func _lose_output() -> void:
+	was_input_away = spatial_output.is_input_away
+	# The keyboard must not stay in an app that nobody can see.
+	_switch_input(true)
+	spatial_output.stop(false)
 
 
 ## Returns false while the connector names are unknown. An output must not count as lost then.
 func _refresh_output_topology() -> bool:
 	var next: Array[Rect2i] = []
 	for index in range(DisplayServer.get_screen_count()):
-		next.append(_screen_area(index))
+		next.append(Rect2i(DisplayServer.screen_get_position(index), DisplayServer.screen_get_size(index)))
 	if not managed_desktop:
 		screen_topology = next
 		physical_connectors.clear()
@@ -535,16 +558,22 @@ func _refresh_output_topology() -> bool:
 			if report is Dictionary:
 				connector_failures = 0
 				physical_connectors = classify_connectors(report.get("outputs", []))
-				screen_topology = next
+				monitor_edids.clear()
+				for output: Dictionary in report.get("outputs", []):
+					monitor_edids[output.get("name", "")] = output.get("edid", "")
+				known_topology = next
+				screen_topology = correct_places(next, report.get("outputs", [])) if _needs_kwin_placement() else next
 				return true
 			# The query can fail while KDE changes its displays. Without the tool at all, match by size instead.
 			connector_failures += 1
 			if connector_failures >= 5:
 				connector_failures = 0
 				physical_connectors.clear()
+				monitor_edids.clear()
+				known_topology = next
 				screen_topology = next
 				return true
-	elif next == screen_topology:
+	elif next == known_topology:
 		return true
 	# Waiting for the tool here would freeze the picture in the glasses.
 	queried_topology = next
@@ -559,7 +588,33 @@ func _query_connectors() -> Variant:
 	if OS.execute("timeout", ["-k", "1", "3", "kscreen-doctor", "-j"], response) != 0:
 		return null
 	var parser := JSON.new()
-	return parser.data if parser.parse("".join(response)) == OK else null
+	if parser.parse("".join(response)) != OK or not parser.data is Dictionary:
+		return null
+	for output: Dictionary in parser.data.get("outputs", []):
+		output["edid"] = read_edid(output.get("name", ""))
+	return parser.data
+
+
+## The maker, product, serial number and date of the monitor on a connector, or nothing if it does not tell.
+static func read_edid(connector: String, folder := "/sys/class/drm") -> String:
+	for name in DirAccess.get_directories_at(folder):
+		# Such as card1-DP-1. The name of the connector can contain more dashes.
+		if name.begins_with("card") and name.substr(name.find("-") + 1) == connector:
+			var file := FileAccess.open(folder.path_join(name).path_join("edid"), FileAccess.READ)
+			return file.get_buffer(18).slice(8).hex_encode() if file != null else ""
+	return ""
+
+
+## Godot can miss the places of displays while it starts, and then keeps them all at (0, 0). KDE knows better.
+static func correct_places(topology: Array[Rect2i], outputs: Array) -> Array[Rect2i]:
+	var areas: Array[Rect2i] = []
+	var missed := false
+	for output: Dictionary in outputs:
+		if output.get("enabled", false) and output.get("connected", true) and output.has("pos") and output.has("size"):
+			var area := Rect2i(int(output.pos.x), int(output.pos.y), int(output.size.width), int(output.size.height))
+			areas.append(area)
+			missed = missed or not topology.any(func(known: Rect2i) -> bool: return known.position == area.position)
+	return areas if missed and areas.size() == topology.size() else topology
 
 
 static func classify_connectors(outputs: Array) -> Dictionary:
@@ -589,23 +644,29 @@ func _connector(screen: int) -> String:
 	return connector if connector is String else ""
 
 
-static func matching_outputs(topology: Array[Rect2i], connectors: Dictionary, connector: String,
-		size: Vector2i, exclude: int, previous := Rect2i()) -> Array[int]:
+static func matching_outputs(topology: Array[Rect2i], connectors: Dictionary, connector: String, size: Vector2i,
+		exclude: int, previous := Rect2i(), edids := {}, edid := "") -> Array[int]:
 	var candidates: Array[int] = []
+	var elsewhere: Array[int] = []
 	for screen in range(topology.size()):
 		var area := topology[screen]
 		var name: Variant = connectors.get(area.position)
 		if screen == exclude or name is bool:
 			continue
 		if not connector.is_empty():
+			var found: String = edids.get(name, "")
 			if name == connector:
-				candidates.append(screen)
+				# Another monitor can be there now. Glasses can change their EDID with their mode, but not their maker.
+				if found.is_empty() or edid.is_empty() or found.left(4) == edid.left(4):
+					candidates.append(screen)
+			elif not edid.is_empty() and found == edid:
+				elsewhere.append(screen)
 		elif previous != Rect2i():
 			if area == previous:
 				candidates.append(screen)
 		elif area.size == size:
 			candidates.append(screen)
-	return candidates
+	return candidates if not candidates.is_empty() else elsewhere
 
 
 ## Where the open view belongs now, or -1 if its display is gone. Mirrored displays share one place, so both match.
@@ -614,10 +675,6 @@ static func output_to_keep(topology: Array[Rect2i], candidates: Array[int], show
 		if topology[screen] == shown:
 			return screen
 	return candidates[0] if not candidates.is_empty() else -1
-
-
-func _screen_area(screen: int) -> Rect2i:
-	return Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
 
 
 func _ensure_backend() -> bool:
@@ -929,11 +986,20 @@ func _poll_switch() -> void:
 		DirAccess.remove_absolute(key_path)
 		if not switch_key.is_empty():
 			spatial_output.controls.show_notice(tr(SWITCH_HINT) % switch_key)
+	for file in DirAccess.get_files_at(instance_dir):
+		if file.ends_with(".action"):
+			DirAccess.remove_absolute(instance_dir.path_join(file))
+			workspace_action.emit(file.get_basename().get_slice("-", 1), panel_ids.find(panel_index.call()))
+	var lost := instance_dir.path_join("output-lost")
+	if FileAccess.file_exists(lost):
+		DirAccess.remove_absolute(lost)
+		if spatial_output.visible:
+			_lose_output()
 	var close_request := instance_dir.path_join("close-request")
 	if FileAccess.file_exists(close_request):
 		DirAccess.remove_absolute(close_request)
-		if spatial_output.visible:
-			spatial_output.stop()
+		# Also while the glasses are unplugged. The view then stays closed when they come back.
+		spatial_output.stop()
 	var request := instance_dir.path_join("switch-request")
 	if FileAccess.file_exists(request):
 		var side: Variant = JSON.parse_string(FileAccess.get_file_as_string(request))
@@ -948,7 +1014,7 @@ func _switch_input(to_desktop: bool) -> void:
 	var controls := spatial_output.controls
 	controls.cancel_drag()
 	spatial_output.is_input_away = to_desktop
-	controls.set_away(tr(INPUT_AWAY) % (switch_key if not switch_key.is_empty() else tr("the shortcut")) if to_desktop else "")
+	controls.set_away(_away_text() if to_desktop else "")
 	if to_desktop:
 		# Without this file the KWin effect lets go of the pointer.
 		DirAccess.remove_absolute(OS.get_environment("XDG_RUNTIME_DIR").path_join("rayliminal-spatial-layout.json"))
@@ -958,10 +1024,29 @@ func _switch_input(to_desktop: bool) -> void:
 	_publish_input_side()
 
 
+func _away_text() -> String:
+	return tr(INPUT_AWAY) % (switch_key if not switch_key.is_empty() else tr("the shortcut"))
+
+
+## The pointer can rest on a screen and an app there can have the keyboard. Bring both to the view that shows nothing.
+func set_view_hidden(hidden: bool) -> void:
+	super(hidden)
+	if not managed_desktop or not spatial_output.visible or spatial_output.is_input_away:
+		return
+	if hidden:
+		# Without this file the KWin effect lets go of the pointer. Write it again when it has noticed.
+		DirAccess.remove_absolute(OS.get_environment("XDG_RUNTIME_DIR").path_join("rayliminal-spatial-layout.json"))
+		spatial_input_tick = Time.get_ticks_msec() + 300
+	switch_serial += 1
+	_publish_input_side()
+
+
 func _publish_input_side() -> void:
 	if not managed_desktop or instance_dir.is_empty() or not spatial_output.visible:
 		return
-	var side := "desktop" if spatial_output.is_input_away else "glasses"
+	if placement_pid > 0 or not pending_placement.is_empty():
+		return # A view that just opens takes the keyboard. Say who gets it after that.
+	var side := "desktop" if spatial_output.is_input_away else "hidden" if view_hidden else "glasses"
 	var id: int = panel_index.call()
 	var output := ""
 	if side == "glasses" and id in desktop_monitors:
@@ -1026,6 +1111,9 @@ func _process(_delta: float) -> void:
 		desktop_windows = state.get("desktop_windows", []).map(func(id: Variant) -> int: return int(id))
 		desktop_monitors = state.get("desktop_monitors", []).map(func(id: Variant) -> int: return int(id))
 		failed_launches = state.get("failed", []).map(func(id: Variant) -> int: return int(id))
+		if int(state.get("removals", 0)) > removals:
+			screens_removed.emit()
+		removals = int(state.get("removals", 0))
 		for index: int in gpu_receivers.keys():
 			if index in failed_launches:
 				_close_gpu_receiver(index)
@@ -1096,6 +1184,7 @@ func _clear_backend() -> void:
 	desktop_windows.clear()
 	desktop_monitors.clear()
 	failed_launches.clear()
+	removals = 0
 	pid = -1
 	set_process(false)
 

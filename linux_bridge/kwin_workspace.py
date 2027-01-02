@@ -22,6 +22,13 @@ SWITCH_ACTION = "RayLiminalSwitchInput"
 SWITCH_KEY = "Meta+Shift+G"
 CLOSE_KEY = "Meta+Shift+X"
 REMOVE_KEY = "Meta+Shift+Backspace"
+# Sent to the app as they are. R and S with Meta+Shift belong to Spectacle, and the arrows to KWin.
+WORKSPACE_KEYS = {
+    "recenter": ("RayLiminalRecenter", "Recenter the RayLiminal workspace", "Meta+Shift+C"),
+    "maximize": ("RayLiminalMaximize", "Maximize or restore the RayLiminal screen in use", "Meta+Shift+M"),
+    "follow": ("RayLiminalFollow", "Let the RayLiminal screen in use follow your head or stay", "Meta+Shift+F"),
+    "hide": ("RayLiminalHide", "Hide or show everything in the RayLiminal glasses view", "Meta+Shift+H"),
+}
 OUTPUTS = "send(workspace.screens.map(output => output.name));"
 WATCH_SIZE = """
 const output = workspace.screens.find(candidate => candidate.name === target.output);
@@ -94,18 +101,50 @@ if (output) {
 }
 """
 
-# Runs as long as the glasses view is open.
+# Runs from the first time the glasses view or a screen opens until RayLiminal closes.
 SHORTCUTS = OUTPUT_KINDS + """
+const onPress = (name, text, key, run) => registerShortcut(name, text, key, action => {
+    // Held keys would repeat it, and so undo it again.
+    action.autoRepeat = false;
+    run();
+});
 // The mouse may still be on a normal screen because it never entered the glasses view.
-registerShortcut("%s", "Switch keyboard and mouse between RayLiminal and the desktop", "%s", () => {
+onPress("%s", "Switch keyboard and mouse between RayLiminal and the desktop", "%s", () => {
     const output = outputUnder(workspace.cursorPos);
     send(findScene() && (isVirtual(output) || showsScene(output)) ? "desktop" : "glasses");
 });
-registerShortcut("RayLiminalCloseView", "Close the RayLiminal glasses view", "%s", () => send("close"));
-const ready = registerShortcut("RayLiminalRemoveScreens", "Remove all RayLiminal screens", "%s",
-                               () => send("release"));
+onPress("RayLiminalCloseView", "Close the RayLiminal glasses view", "%s", () => send("close"));
+const ready = onPress("RayLiminalRemoveScreens", "Remove all RayLiminal screens", "%s", () => send("release"));
+for (const [action, names] of Object.entries(%s)) onPress(...names, () => send(action));
 send(ready ? "ready" : "unavailable");
-""" % (SWITCH_ACTION, SWITCH_KEY, CLOSE_KEY, REMOVE_KEY)
+
+// When the glasses are unplugged, KWin moves the view to another monitor, where it would cover the desktop.
+// Hide it before KWin draws that monitor again.
+let watched = null;
+let home = "";
+const isConnected = name => workspace.screens.some(output => output.name === name);
+const followScene = () => {
+    if (watched.output && isConnected(home)) home = watched.output.name;
+};
+const watchScene = () => {
+    const scene = findScene();
+    if (!scene || scene === watched) return;
+    watched = scene;
+    home = scene.output ? scene.output.name : "";
+    scene.outputChanged.connect(followScene);
+};
+workspace.windowAdded.connect(window => {
+    if (window.pid === target.pid) window.captionChanged.connect(watchScene);
+    watchScene();
+});
+workspace.screensChanged.connect(() => {
+    const scene = findScene();
+    if (!scene || scene.minimized || isConnected(home)) return;
+    scene.minimized = true;
+    send("lost");
+});
+watchScene();
+""" % (SWITCH_ACTION, SWITCH_KEY, CLOSE_KEY, REMOVE_KEY, json.dumps(WORKSPACE_KEYS))
 
 # Runs as long as the glasses view is open, and starts again when keyboard and mouse change sides.
 PLACE_WINDOWS = OUTPUT_KINDS + """
@@ -190,7 +229,8 @@ if (target.side === "desktop") {
     area = next ? next.frameGeometry : screen ? screen.geometry : null;
     workspace.activeWindow = next || null;
 } else if (scene) {
-    const app = workspace.windowList().find(window =>
+    // While the view is hidden, no app may get what is typed.
+    const app = target.side === "hidden" ? null : workspace.windowList().find(window =>
         String(window.internalId) === target.resume && isVirtual(window.output));
     area = scene.frameGeometry;
     // Desktop windows can lie over the view if both are on the same screen.
@@ -198,8 +238,9 @@ if (target.side === "desktop") {
     workspace.activeWindow = app || scene;
 }
 const pointer = workspace.cursorPos;
-if (area && !(pointer.x >= area.x && pointer.x < area.x + area.width
-              && pointer.y >= area.y && pointer.y < area.y + area.height)) {
+const isThere = target.side === "desktop" && isNormal(outputUnder(pointer));
+if (area && !isThere && !(pointer.x >= area.x && pointer.x < area.x + area.width
+                          && pointer.y >= area.y && pointer.y < area.y + area.height)) {
     result.dx = area.x + area.width / 2 - pointer.x;
     result.dy = area.y + area.height / 2 - pointer.y;
 }
@@ -353,7 +394,9 @@ class Workspace:
             if on_event is None:
                 timeout = self.glib.timeout_add_seconds(3, expire)
             self.portal.waiter = loop
-            loop.run()
+            # The worker can already have been gone before this loop existed.
+            if not self.portal.cancelled:
+                loop.run()
             if on_event is not None:
                 return None
             if not received:

@@ -1,5 +1,5 @@
 extends SceneTree
-## What the Linux adapter asks its worker for, and how it runs Python.
+## What the Linux adapter asks its worker for, what it does with the answers, and how it runs Python.
 
 const LinuxDisplays = preload("res://displays/linux_displays.gd")
 
@@ -22,6 +22,79 @@ func _initialize() -> void:
 func check(name: String, passed: bool) -> void:
 	if not passed:
 		failures.append(name)
+
+
+func touch(folder: String, name: String) -> void:
+	FileAccess.open(folder.path_join(name), FileAccess.WRITE).close()
+
+
+## The files of the helper for the shortcuts in KDE.
+func test_shortcuts_and_lost_glasses() -> void:
+	var displays := Displays.new()
+	displays.managed_desktop = true
+	displays.instance_dir = ProjectSettings.globalize_path("user://events-%d" % Time.get_ticks_usec())
+	DirAccess.make_dir_recursive_absolute(displays.instance_dir)
+	displays.panel_ids = [4, 7]
+	displays.panel_index = func() -> int: return 7
+	var output := displays.spatial_output
+	output.controls.adapter = displays
+	output.stopped.connect(func() -> void: displays.remember_output("linux", null))
+	output.show()
+	var actions: Array = []
+	displays.workspace_action.connect(func(action: String, index: int) -> void: actions.append([action, index]))
+	for name in ["00000000000000000011-maximize.action", "00000000000000000009-maximize.action",
+			"00000000000000000010-recenter.action", "00000000000000000012-hide.action"]:
+		touch(displays.instance_dir, name)
+	displays._poll_switch()
+	displays._poll_switch()
+	check("each press counts once and in order", actions == [["maximize", 1], ["recenter", 1], ["maximize", 1], ["hide", 1]])
+
+	var target := {"size": Vector2i(1920, 1080), "connector": "DP-1", "edid": "4a520100"}
+	var side := displays.instance_dir.path_join("input-side.json")
+	for away: bool in [false, true]:
+		displays.remember_output("linux", target)
+		output.show()
+		output.is_input_away = away
+		DirAccess.remove_absolute(side)
+		touch(displays.instance_dir, "output-lost")
+		displays._poll_switch()
+		check("the view closes with the glasses and stays remembered", not output.visible and displays.preferred_output("linux") == target)
+		check("the keyboard leaves the glasses once", FileAccess.file_exists(side) != away
+			and (away or JSON.parse_string(FileAccess.get_file_as_string(side))["side"] == "desktop"))
+		check("it knows where the keyboard was", displays.was_input_away == away)
+	touch(displays.instance_dir, "close-request")
+	displays._poll_switch()
+	check("closing it while it is away keeps it closed", displays.preferred_output("linux") == null)
+
+	DirAccess.remove_absolute(side)
+	output.show()
+	displays.switch_serial += 1
+	displays.placement_pid = 1
+	displays._publish_input_side()
+	check("the keyboard waits until the view is in its place", not FileAccess.file_exists(side))
+	displays.placement_pid = 0
+	displays._publish_input_side()
+	check("and comes then", FileAccess.file_exists(side))
+	DirAccess.remove_absolute(side)
+	DirAccess.remove_absolute(displays.instance_dir)
+	output.free()
+	displays.free()
+
+	var view := SubViewport.new()
+	view.own_world_3d = true
+	var camera := Camera3D.new()
+	view.add_child(camera)
+	root.add_child(view)
+	camera.make_current()
+	var window := LinuxDisplays.SpatialOutput.new()
+	window.force_native = true
+	window.visible = false
+	root.add_child(window)
+	window.present(view, 0, false)
+	check("KWin makes the view large only on its own display", window.visible and window.size.x < 10)
+	window.stop()
+	window.free()
+	view.free()
 
 
 func run() -> void:
@@ -56,6 +129,7 @@ func run() -> void:
 		== [0x61, 0xdf, 0x0100044f, 0x010020ac, 0xff0d])
 	displays.pid = -1
 	displays.free()
+	test_shortcuts_and_lost_glasses()
 
 	# Files in the folder where RayLiminal was started must not replace Python's own modules.
 	var folder := ProjectSettings.globalize_path("user://stray-%d" % Time.get_ticks_usec())

@@ -115,14 +115,14 @@ func test_failed_connector_query() -> bool:
 	displays.managed_desktop = true
 	var known := {Vector2i(1920, 0): "DP-1"}
 	displays.physical_connectors = known.duplicate()
-	displays.screen_topology = [Rect2i(9, 9, 9, 9)]
+	displays.known_topology = [Rect2i(9, 9, 9, 9)]
 	# One failed query keeps the known connectors and is tried again on the same topology.
 	var passed := not displays.refresh() and displays.physical_connectors == known
 	displays.report = {"outputs": [{"enabled": true, "name": "HDMI-1", "pos": {"x": 0, "y": 0}}]}
 	passed = passed and displays.refresh() and displays.physical_connectors.values() == ["HDMI-1"]
 	# Without the tool, stop asking and fall back to the screen size.
 	displays.report = null
-	displays.screen_topology = [Rect2i(9, 9, 9, 9)]
+	displays.known_topology = [Rect2i(9, 9, 9, 9)]
 	for attempt in 4:
 		passed = passed and not displays.refresh()
 	passed = passed and displays.refresh() and displays.physical_connectors.is_empty()
@@ -139,6 +139,7 @@ func test_slow_connector_query() -> bool:
 	var places: Array[Rect2i] = [Rect2i(9, 9, 9, 9)]
 	displays.physical_connectors = known.duplicate()
 	displays.screen_topology = places.duplicate()
+	displays.known_topology = places.duplicate()
 	# The query does not hold up the picture, and the known displays stay until it ends.
 	var passed := true
 	for attempt in 3:
@@ -151,7 +152,7 @@ func test_slow_connector_query() -> bool:
 	displays.answers.post()
 	passed = passed and displays.refresh() and displays.physical_connectors.values() == ["HDMI-1"]
 	# Closing RayLiminal waits for a query that still runs.
-	displays.screen_topology = places
+	displays.known_topology = places
 	passed = passed and not displays._refresh_output_topology() and displays.connector_query.is_alive()
 	displays.answers.post()
 	displays._exit_tree()
@@ -169,7 +170,67 @@ func test_mirrored_displays() -> bool:
 		and LinuxDisplays.output_to_keep([area], [], area) == -1)
 
 
+## The monitor itself counts, not the port that it is plugged into.
+func test_monitor_identity() -> bool:
+	var folder := ProjectSettings.globalize_path("user://drm-%d" % Time.get_ticks_usec())
+	var header := "00ffffffffffff00"
+	var ports := {"card0": "", "card1-eDP-1": header + "30e4010000000000011e", "card1-HDMI-A-1": header + "4a52000107000000" + "0a22" + "0104",
+		"card1-DP-1": ""}
+	for name: String in ports:
+		DirAccess.make_dir_recursive_absolute(folder.path_join(name))
+		var file := FileAccess.open(folder.path_join(name).path_join("edid"), FileAccess.WRITE)
+		file.store_buffer((ports[name] as String).hex_decode())
+		file.close()
+	var glasses := "4a520001070000000a22"
+	var passed := (LinuxDisplays.read_edid("HDMI-A-1", folder) == glasses and LinuxDisplays.read_edid("DP-1", folder).is_empty()
+		and LinuxDisplays.read_edid("A-1", folder).is_empty() and LinuxDisplays.read_edid("DP-9", folder).is_empty())
+	for name: String in ports:
+		DirAccess.remove_absolute(folder.path_join(name).path_join("edid"))
+		DirAccess.remove_absolute(folder.path_join(name))
+	DirAccess.remove_absolute(folder)
+
+	var places: Array[Rect2i] = [Rect2i(0, 0, 1920, 1080), Rect2i(1920, 0, 1920, 1080), Rect2i(3840, 0, 1920, 1080)]
+	var connectors := {Vector2i(0, 0): "eDP-1", Vector2i(1920, 0): "DP-1", Vector2i(3840, 0): "DP-2"}
+	var found := func(edids: Dictionary, edid := glasses) -> Array[int]:
+		return LinuxDisplays.matching_outputs(places, connectors, "DP-1", places[1].size, -1, Rect2i(), edids, edid)
+	var laptop := "30e4010000000000011e"
+	var other := "10acd055314152410a22"
+	passed = passed and found.call({"eDP-1": laptop, "DP-1": glasses, "DP-2": other}) == [1]
+	passed = passed and found.call({"eDP-1": laptop, "DP-1": other, "DP-2": glasses}) == [2]
+	passed = passed and found.call({"eDP-1": laptop, "DP-1": other, "DP-2": laptop}) == []
+	# Two of the same, glasses in another mode, a monitor that does not tell, and a target from an older version.
+	passed = passed and found.call({"eDP-1": laptop, "DP-1": glasses, "DP-2": glasses}) == [1]
+	passed = passed and found.call({"eDP-1": laptop, "DP-1": "4a520002000000000a22", "DP-2": other}) == [1]
+	passed = passed and found.call({"eDP-1": laptop}) == [1] and found.call({"DP-1": other, "DP-2": glasses}, "") == [1]
+	return passed
+
+
+func test_missed_places() -> bool:
+	var size := Vector2i(1920, 1080)
+	var outputs: Array = []
+	var right: Array[Rect2i] = []
+	for name: String in ["eDP-1", "DP-1", "Virtual-virtual-xdp-kde-A"]:
+		right.append(Rect2i(Vector2i(1920 * right.size(), 0), size))
+		outputs.append({"enabled": true, "connected": true, "name": name, "pos": {"x": float(right[-1].position.x), "y": 0.0},
+			"size": {"width": 1920.0, "height": 1080.0}})
+	var missed: Array[Rect2i] = [Rect2i(Vector2i.ZERO, size), Rect2i(Vector2i.ZERO, size), right[2]]
+	var fixed := LinuxDisplays.correct_places(missed, outputs)
+	var passed := fixed == right and LinuxDisplays.matching_outputs(fixed, LinuxDisplays.classify_connectors(outputs), "DP-1", size, -1) == [1]
+	# Godot's own order and sizes stay if its places are right, or if it does not know all displays yet.
+	var other_order: Array[Rect2i] = [right[1], right[2], Rect2i(0, 0, 1280, 720)]
+	passed = passed and LinuxDisplays.correct_places(other_order, outputs) == other_order
+	return passed and LinuxDisplays.correct_places(missed.slice(1), outputs) == missed.slice(1)
+
+
 func run() -> void:
+	if not test_missed_places():
+		push_error("The view must find its monitor when Godot missed where the displays are.")
+		quit(1)
+		return
+	if not test_monitor_identity():
+		push_error("The view must follow its monitor to another port, and not open on another monitor.")
+		quit(1)
+		return
 	if not test_failed_connector_query():
 		push_error("A failed display query must keep the known connectors and be tried again.")
 		quit(1)

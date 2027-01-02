@@ -897,10 +897,13 @@ class InputSwitch:
     def apply(self, side):
         from kwin_workspace import FOCUS
 
+        # The view can open again while keyboard and mouse stay on the desktop.
+        # While everything is hidden, the view itself has the keyboard. The app from before must get it back.
+        left_app = side != "glasses" and self.side not in {side, "hidden"}
         self.place_windows(side)
 
         def receive(result):
-            if side == "desktop":
+            if left_app:
                 self.resume = result["resume"]
             if result["dx"] or result["dy"]:
                 write_json(self.directory / "pointer-move.json", {"dx": result["dx"], "dy": result["dy"]})
@@ -974,7 +977,7 @@ class ScreenArranger:
 
 
 def run_shortcuts(portal, directory, parent):
-    from kwin_workspace import SHORTCUTS, Workspace
+    from kwin_workspace import SHORTCUTS, WORKSPACE_KEYS, Workspace
 
     workspace = Workspace(portal, directory)
     workspace.forget_old_shortcut()
@@ -985,8 +988,13 @@ def run_shortcuts(portal, directory, parent):
             write_json(directory / "switch-key.json", switch.key())
         elif event in {"desktop", "glasses"}:
             write_json(directory / "switch-request", event)
+        elif event in WORKSPACE_KEYS:
+            # Each press has its own file, in order, so that quick ones neither get lost nor run twice.
+            (directory / f"{time.monotonic_ns():020}-{event}.action").touch()
         elif event == "close":
             (directory / "close-request").touch()
+        elif event == "lost":
+            (directory / "output-lost").touch()
         elif event == "release":
             (directory / "release-request").touch()
         elif event == "unavailable":

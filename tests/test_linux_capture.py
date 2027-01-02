@@ -699,6 +699,90 @@ class InputSwitchTests(unittest.TestCase):
             workspace.start.assert_called_once()
 
 
+    def test_a_view_that_opens_again_keeps_the_app_for_later(self):
+        focus = []
+
+        def start(_script, target, receive, name):
+            if name != "rayliminal-place":
+                focus.append((target["side"], target["resume"]))
+                receive({"resume": "{app}" if len(focus) == 1 else "", "dx": 0, "dy": 0})
+            return lambda: None
+
+        workspace = types.SimpleNamespace(start=start, glib=types.SimpleNamespace(Error=FakeGLib.Error, idle_add=lambda _: 1))
+        with tempfile.TemporaryDirectory() as folder:
+            switch = desktop_window.InputSwitch(workspace, Path(folder), 42)
+            for side in ("desktop", "desktop", "glasses"):
+                switch.apply(side)
+        self.assertEqual(focus, [("desktop", ""), ("desktop", "{app}"), ("glasses", "{app}")])
+
+    def test_the_app_gets_the_keyboard_back_after_everything_was_hidden(self):
+        for sides in (("glasses", "hidden", "glasses"), ("glasses", "hidden", "desktop", "glasses")):
+            focus = []
+
+            def start(_script, target, receive, name):
+                if name != "rayliminal-place":
+                    focus.append((target["side"], target["resume"]))
+                    receive({"resume": "{app}" if len(focus) == 2 else "{other}", "dx": 0, "dy": 0})
+                return lambda: None
+
+            workspace = types.SimpleNamespace(start=start, glib=types.SimpleNamespace(Error=FakeGLib.Error, idle_add=lambda _: 1))
+            with tempfile.TemporaryDirectory() as folder:
+                switch = desktop_window.InputSwitch(workspace, Path(folder), 42)
+                for side in sides:
+                    switch.apply(side)
+            self.assertEqual(focus[1], ("hidden", ""))
+            self.assertEqual(focus[-1], ("glasses", "{app}"))
+
+
+class ShortcutTests(unittest.TestCase):
+    def run_shortcuts(self, *events):
+        """The files that the events of the KWin script leave for the app."""
+        class FakeWorkspace:
+            glib = FakeGLib
+
+            def __init__(self, *_args):
+                pass
+
+            def forget_old_shortcut(self):
+                pass
+
+            def start(self, *_args):
+                return lambda: None
+
+            def watch_geometry(self, _changed):
+                return lambda: None
+
+            def call(self, *_args, **_options):
+                raise FakeGLib.Error
+
+            def run(self, _script, _target, on_event):
+                for event in events:
+                    on_event(event)
+
+        portal = types.SimpleNamespace(glib=types.SimpleNamespace(
+            Error=FakeGLib.Error, timeout_add=lambda *_args: 1, source_remove=lambda _source: None))
+        with tempfile.TemporaryDirectory() as folder, patch.object(kwin_workspace, "Workspace", FakeWorkspace):
+            desktop_window.run_shortcuts(portal, Path(folder), 42)
+            return sorted(path.name for path in Path(folder).iterdir())
+
+    def test_every_quick_press_reaches_the_app_in_order(self):
+        presses = ["maximize", "maximize", "recenter", "follow", "hide", "maximize"] * 5
+        files = self.run_shortcuts("ready", *presses)
+        self.assertEqual([name.removesuffix(".action").partition("-")[2] for name in files if name.endswith(".action")], presses)
+
+    def test_the_other_events_keep_their_files(self):
+        self.assertEqual(self.run_shortcuts("ready", "desktop", "close", "release", "lost"),
+                         ["close-request", "output-lost", "release-request", "switch-key.json", "switch-request"])
+
+    def test_keys_do_not_clash(self):
+        ours = [kwin_workspace.SWITCH_KEY, kwin_workspace.CLOSE_KEY, kwin_workspace.REMOVE_KEY,
+                *(key for _name, _text, key in kwin_workspace.WORKSPACE_KEYS.values())]
+        # What Plasma and Spectacle use with Meta+Shift.
+        theirs = {"Meta+Shift+" + key for key in ("A", "D", "O", "R", "S", "W", "Y", "Esc", "Tab", "Print", "F11", "F12",
+                                                  "Left", "Right", "Up", "Down", "Space")}
+        self.assertEqual(len(set(ours) - theirs), 7)
+
+
 class OutputTests(unittest.TestCase):
     def test_finds_the_monitor_that_was_added(self):
         workspace = kwin_workspace.Workspace.__new__(kwin_workspace.Workspace)
