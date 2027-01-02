@@ -487,6 +487,18 @@ int cleanLeases(const fs::path &folder) {
     return 0;
 }
 
+// The number and start time of a running process, or nothing. Windows gives the number to another process later.
+std::string identity(DWORD id) {
+    const HANDLE process = OpenProcess(SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION, FALSE, id);
+    if (!process) return "";
+    FILETIME created{}, unused{};
+    const bool running = WaitForSingleObject(process, 0) == WAIT_TIMEOUT
+        && GetProcessTimes(process, &created, &unused, &unused, &unused);
+    CloseHandle(process);
+    if (!running) return "";
+    return std::to_string(id) + " " + std::to_string(uint64_t(created.dwHighDateTime) << 32 | created.dwLowDateTime);
+}
+
 // Global shortcuts for RayLiminal. Each press of a letter with Ctrl, Alt and Shift writes that letter to the
 // output. One that another program uses is written once in lower case. Windows frees the keys when this ends.
 int shortcuts(DWORD parent, const std::wstring &letters) {
@@ -645,6 +657,11 @@ int wmain(int argc, wchar_t **argv) {
     if (argc == 2 && std::wstring(argv[1]) == L"--register-vdd") return registerDriver();
     if (argc == 2 && std::wstring(argv[1]) == L"--park-vdd") return parkDriver();
     if (argc == 3 && std::wstring(argv[1]) == L"--clean-vdd") return cleanLeases(argv[2]);
+    if (argc == 3 && std::wstring(argv[1]) == L"--identity") {
+        const auto text = identity(std::wcstoul(argv[2], nullptr, 10));
+        std::cout << text << std::endl;
+        return text.empty() ? 1 : 0;
+    }
     if (argc == 4) {
         try {
             if (std::wstring(argv[1]) == L"--lease-vdd") return lease(fs::path(argv[2]), std::stoul(argv[3]));

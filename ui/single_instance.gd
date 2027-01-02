@@ -1,5 +1,5 @@
 extends RefCounted
-## Only one RayLiminal per desktop session. Two would share KDE's shortcuts, screens and pointer.
+## Only one RayLiminal per desktop session. Two would share the shortcuts, screens, pointer and saved layout.
 ## The first to close would also take the shortcuts away from the other one.
 
 var path := ""
@@ -36,6 +36,12 @@ func release() -> void:
 
 ## The start time tells a crashed RayLiminal from a later process with the same number.
 static func identity(pid: int) -> String:
+	if OS.get_name() == "Windows":
+		var output: Array = []
+		var helper := OS.get_executable_path().get_base_dir().path_join("rayliminal-desktop.exe")
+		if not FileAccess.file_exists(helper) or OS.execute(helper, ["--identity", str(pid)], output) != 0:
+			return ""
+		return str(output[0]).strip_edges()
 	var file := FileAccess.open("/proc/%d/stat" % pid, FileAccess.READ)
 	if file == null:
 		return ""

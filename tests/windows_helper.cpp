@@ -155,6 +155,8 @@ void testShortcuts() {
                && ReadFile(output, bytes, sizeof(bytes), &size, nullptr)) text.append(bytes, size);
         return text;
     };
+    check("a running process keeps its identity", identity(id).rfind(std::to_string(id) + " ", 0) == 0 && identity(id) == identity(id)
+        && identity(id) != identity(GetCurrentProcessId()));
     check("a key that is taken is reported", waitFor([&] { return read() == "h"; }));
     std::vector<INPUT> keys;
     const auto add = [&keys](WORD key, bool down) {
@@ -180,6 +182,8 @@ void testShortcuts() {
     }
     check("the keys are in use meanwhile", !RegisterHotKey(nullptr, 2, modifiers, 'R'));
     TerminateProcess(owner, 0);
+    WaitForSingleObject(owner, 5000);
+    check("a process that ended is not running", identity(id).empty());
     check("the helper ends with RayLiminal", WaitForSingleObject(helper, 5000) == WAIT_OBJECT_0);
     check("its keys are free again", RegisterHotKey(nullptr, 2, modifiers, 'R'));
     for (const HANDLE handle : {owner, helper, output, input}) CloseHandle(handle);
