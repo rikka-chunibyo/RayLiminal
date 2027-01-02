@@ -2,7 +2,7 @@
 """Installs a downloaded RayLiminal package over the running copy.
 
 "check" and "prepare" run while the app is open and only add a hidden folder beside it.
-"finish" waits for the app to close, switches to the new version and opens it.
+"discard" removes that folder again. "finish" waits for the app to close, switches to the new version and opens it.
 """
 
 import base64
@@ -191,6 +191,9 @@ def main():
     try:
         if job["action"] == "check":
             problem = "" if can_install(app) else "RayLiminal cannot change its own folder."
+        elif job["action"] == "discard":
+            if can_install(app):
+                clear(staging_folder(app))
         else:
             prepare(app, job["current"], job["version"], job["package"], job["digest"])
     except UpdateError as error:

@@ -21,6 +21,7 @@ const POINTER_INSTALL := "Clicks cannot reach this screen yet. Open Setup in the
 const SWITCH_HINT := "%s switches keyboard and mouse between the glasses and the desktop."
 const INPUT_AWAY := "Keyboard and mouse are on the desktop. Press %s or click here to come back."
 const FRAME_HEADER := 20
+const LEFTOVER_SECONDS := 86400
 var switch_key := ""
 var switch_serial := 0
 var published_input_side: Dictionary = {}
@@ -114,6 +115,9 @@ func setup(view: SubViewport, selected: Callable, apply: Callable, restore: Call
 	add_child(setup_timer)
 	_list_screens()
 	set_process(false)
+	for folder in [OS.get_user_data_dir(), OS.get_environment("XDG_RUNTIME_DIR")]:
+		if not folder.is_empty():
+			clear_leftovers(folder)
 	if managed_desktop:
 		_repair_shortcut()
 	if managed_desktop and DisplayServer.get_name().to_lower() == "wayland":
@@ -589,9 +593,31 @@ func _screen_area(screen: int) -> Rect2i:
 	return Rect2i(DisplayServer.screen_get_position(screen), DisplayServer.screen_get_size(screen))
 
 
-## Removing one of our screens also removes a display. The output only ends when its own screen is gone.
-static func is_output_lost(presented: Rect2i, current: Rect2i, is_candidate: bool) -> bool:
-	return current != presented and (not is_candidate or current.size != presented.size)
+## A crash leaves folders with helper scripts and the last pictures behind, some of them in memory.
+## A setup can outlive the app and still read its script, so recent folders stay.
+static func clear_leftovers(folder: String) -> void:
+	var pattern := RegEx.create_from_string("^(?:rayliminal-)?linux-(?:setup-)?([0-9]+)(?:-[0-9]+)?$")
+	for name in DirAccess.get_directories_at(folder):
+		var found := pattern.search(name)
+		var path := folder.path_join(name)
+		if (found != null and not DirAccess.dir_exists_absolute("/proc/" + found.get_string(1))
+				and Time.get_unix_time_from_system() - FileAccess.get_modified_time(path) > LEFTOVER_SECONDS):
+			_remove_folder(path)
+
+
+static func _remove_folder(path: String) -> void:
+	var folder := DirAccess.open(path)
+	if folder == null:
+		return
+	folder.include_hidden = true
+	for file in folder.get_files():
+		folder.remove(file)
+	for name in folder.get_directories():
+		if folder.is_link(name):
+			folder.remove(name)
+		else:
+			_remove_folder(path.path_join(name))
+	DirAccess.remove_absolute(path)
 
 
 func _ensure_backend() -> bool:
@@ -1089,18 +1115,6 @@ func output_status() -> String:
 	return status.text
 
 
-func pending_window_choice() -> Dictionary:
-	for id: int in active:
-		var path := instance_dir.path_join("panel-%d/window-choices.json" % id)
-		if not FileAccess.file_exists(path):
-			continue
-		var request: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if request is Dictionary:
-			request["panel"] = id
-			return request
-	return {}
-
-
 func can_resize_window(id: int) -> bool:
 	return id in active
 
@@ -1128,10 +1142,6 @@ func can_turn_window(id: int) -> bool:
 func turn_window(id: int, portrait: bool) -> void:
 	if pid > 0 and managed_desktop:
 		_command("turn", id, {"portrait": portrait})
-
-
-func choose_app_window(id: int, token: String, window: String) -> void:
-	_command("choose_window", id, {"token": token, "window_id": window})
 
 
 ## Title bars can lie over another window. Without an output name the pointer stays on them.

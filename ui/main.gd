@@ -892,6 +892,9 @@ func _restart_for_vr() -> void:
 	if OS.has_feature("editor"):
 		args.append_array(["--path", ProjectSettings.globalize_path("res://")])
 	args.append_array(["--rendering-method", "mobile", "--xr-mode", "on", "--", "--vr", "--vr-restarted"])
+	for argument in OS.get_cmdline_user_args():
+		if argument not in args:
+			args.append(argument)
 	OS.set_restart_on_exit(true, args)
 	get_tree().quit()
 

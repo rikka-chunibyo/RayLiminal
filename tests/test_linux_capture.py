@@ -603,6 +603,16 @@ class InputSwitchTests(unittest.TestCase):
             })
             self.assertFalse((directory / "pointer-move.json").exists())
 
+    def test_an_unreadable_state_does_not_end_switching(self):
+        workspace = types.SimpleNamespace(start=unittest.mock.Mock(return_value=lambda: None))
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            switch = desktop_window.InputSwitch(workspace, directory, 42)
+            for state in ("", "{", "[]", "{}", '{"serial": 1}', "null"):
+                (directory / "input-side.json").write_text(state)
+                self.assertIs(switch.check(), True)
+            self.assertEqual(switch.serial, 0)
+
     def test_follows_the_side_and_remembers_the_app(self):
         started, idle = [], []
         workspace = types.SimpleNamespace(glib=types.SimpleNamespace(Error=FakeGLib.Error, idle_add=idle.append))

@@ -7,8 +7,6 @@ const Workspace = preload("res://spatial/spatial_workspace.gd")
 
 class FakeDisplays extends DisplayPanels:
 	var leaked := 0
-	var question := {}
-	var answer := ""
 
 	func app_entries() -> Array:
 		return [
@@ -28,13 +26,6 @@ class FakeDisplays extends DisplayPanels:
 	func send_key(_event: InputEventKey, _from_output := false) -> bool:
 		leaked += 1
 		return true
-
-	func pending_window_choice() -> Dictionary:
-		return question
-
-	func choose_app_window(_id: int, _token: String, window: String) -> void:
-		answer = window
-		question = {}
 
 
 var toolbar := Toolbar.new()
@@ -61,9 +52,7 @@ func run() -> void:
 	root.add_child(toolbar)
 	toolbar.set_deferred("size", Vector2(1920, 1080))
 	var opened: Array = []
-	var actions: Array = []
 	displays.open_app_requested.connect(func(id: String, _label: String) -> void: opened.append(id))
-	displays.workspace_action.connect(func(action: String, index: int) -> void: actions.append([action, index]))
 	await process_frame
 
 	var checks := {}
@@ -115,13 +104,6 @@ func run() -> void:
 	toolbar.activate(toolbar.entries.size() - 1)
 	checks["sharing is in workspace tools"] = opened[-1] == "share" and not toolbar.show_apps and not toolbar.keyboard_visible
 	checks["nothing leaked"] = displays.leaked == 1
-
-	displays.panel_ids = [7]
-	displays.workspace.add_panel()
-	displays.question = {"panel": 7, "token": "t", "heading": "Notice", "entries": [{"id": "w", "label": "Window"}]}
-	await process_frame
-	press(KEY_ESCAPE)
-	checks["cancelling leaves no empty window"] = displays.answer.is_empty() and actions == [["delete", 0]]
 
 	var failed := checks.keys().filter(func(name: String) -> bool: return not checks[name])
 	print("App launcher: ", "passed" if failed.is_empty() else "failed: %s" % ", ".join(failed))

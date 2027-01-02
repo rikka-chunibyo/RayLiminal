@@ -6,19 +6,10 @@ const Workspace = preload("res://spatial/spatial_workspace.gd")
 
 
 class FakeDisplays extends DisplayPanels:
-	var question := {}
-	var answers: Array = []
 	var news := ""
 	var screens := false
 	var launcher := false
 	var on_screen: Array = []
-
-	func pending_window_choice() -> Dictionary:
-		return question
-
-	func choose_app_window(id: int, token: String, window: String) -> void:
-		answers.append([id, token, window])
-		question = {}
 
 	func output_status() -> String:
 		return news
@@ -52,14 +43,16 @@ func run() -> void:
 	root.add_child(toolbar)
 	toolbar.set_deferred("size", Vector2(1920, 1080))
 
-	displays.question = {"panel": 3, "token": "t", "heading": "Notice",
-		"entries": [{"id": "continue", "label": "Continue", "translate": true}]}
+	toolbar.fire_action(5)
 	await process_frame
 	await process_frame
-	var asked: bool = toolbar.show_apps and toolbar.entries.size() == 2 and toolbar.app_rows.size() == 2
-	toolbar.set_cursor(toolbar.app_rows[0].get_center())
+	var rows: bool = toolbar.show_apps and not toolbar.entries.is_empty() and toolbar.app_rows.size() == toolbar.entries.size()
+	toolbar.set_cursor(toolbar.app_rows[-1].get_center())
 	toolbar.click(MOUSE_BUTTON_LEFT, true)
-	var answered := displays.answers == [[3, "t", "continue"]] and not toolbar.show_apps
+	toolbar.click(MOUSE_BUTTON_LEFT, false)
+	# The last entry opens the workspace menu.
+	var clicked: bool = toolbar.show_apps and toolbar.workspace_tools
+	toolbar.close_menu()
 
 	displays.news = "The app closed."
 	await process_frame
@@ -111,6 +104,6 @@ func run() -> void:
 	toolbar.activate(toolbar.entries.size() - 1)
 	var existing := toolbar.is_launching() and toolbar.launch_target == -1
 
-	var passed := asked and answered and readable and launcher and added and chooses and offered and on_screen and toggled and measured and idle and hidden and existing
-	print("Glasses toolbar questions and messages: ", "passed" if passed else [asked, answered, readable, launcher, added, chooses, offered, on_screen, toggled, measured, idle, hidden, existing])
+	var passed := rows and clicked and readable and launcher and added and chooses and offered and on_screen and toggled and measured and idle and hidden and existing
+	print("Glasses toolbar menus and messages: ", "passed" if passed else [rows, clicked, readable, launcher, added, chooses, offered, on_screen, toggled, measured, idle, hidden, existing])
 	quit(0 if passed else 1)

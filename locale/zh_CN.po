@@ -21,9 +21,6 @@ msgstr "Android USB 主机访问不可用。"
 msgid "Android USB tracking bridge unavailable."
 msgstr "Android USB 追踪接口不可用。"
 
-msgid "Android app package, e.g. com.android.settings"
-msgstr "Android 应用包名，例如 com.android.settings"
-
 msgid "Android could not request USB access."
 msgstr "Android 无法请求 USB 访问权限。"
 
@@ -36,20 +33,11 @@ msgstr "Android 拒绝了外接显示输出：%s"
 msgid "Android virtual display %s is active."
 msgstr "Android 虚拟显示器 %s 已启用。"
 
-msgid "Angle between adjacent panels"
-msgstr "相邻面板之间的夹角"
-
 msgid "App Back"
 msgstr "应用返回"
 
 msgid "App input failed: %s"
 msgstr "应用输入失败：%s"
-
-msgid "App input mode"
-msgstr "应用输入模式"
-
-msgid "App touch mode"
-msgstr "应用触控模式"
 
 msgid "Cannot open the RayNeo HID interface. Close other glasses apps."
 msgstr "无法打开 RayNeo HID 接口。请关闭其他眼镜应用。"
@@ -108,23 +96,8 @@ msgstr "显示状态"
 msgid "Displays"
 msgstr "显示器"
 
-msgid "Distance"
-msgstr "距离"
-
 msgid "Done"
 msgstr "完成"
-
-msgid "Drag or use WASD to look"
-msgstr "拖动或按 WASD 转动视角"
-
-msgid "Drag to look left and right"
-msgstr "拖动以向左或向右查看"
-
-msgid "Drag to move panel · WASD to look"
-msgstr "拖动以移动面板 · 按 WASD 转动视角"
-
-msgid "Edit panels"
-msgstr "编辑面板"
 
 msgid "Enter an installed Android package ID."
 msgstr "请输入已安装的 Android 应用包名。"
@@ -132,17 +105,11 @@ msgstr "请输入已安装的 Android 应用包名。"
 msgid "Enter"
 msgstr "回车"
 
-msgid "Exit fullscreen"
-msgstr "退出全屏"
-
 msgid "External output stopped."
 msgstr "外接显示输出已停止。"
 
 msgid "External presentation ended."
 msgstr "外接显示输出已结束。"
-
-msgid "Fullscreen"
-msgstr "全屏"
 
 msgid "Glasses IMU paused · waiting for data"
 msgstr "眼镜 IMU 已暂停 · 正在等待数据"
@@ -153,9 +120,6 @@ msgstr "眼镜未响应。请关闭再开启追踪，或重新连接 USB。"
 msgid "Glasses tracking"
 msgstr "眼镜追踪"
 
-msgid "Height °"
-msgstr "垂直角度 °"
-
 msgid "Identifying the RayNeo glasses…"
 msgstr "正在识别 RayNeo 眼镜…"
 
@@ -165,23 +129,14 @@ msgstr "请将 rayliminal-tracking.exe 和 RayLiminal.exe 放在同一文件夹�
 msgid "Language"
 msgstr "语言"
 
-msgid "Layout              Three panels"
-msgstr "布局　　　三个面板"
-
 msgid "Layout could not be saved."
 msgstr "无法保存布局。"
 
 msgid "Left"
 msgstr "左侧"
 
-msgid "Linux app command, e.g. xterm"
-msgstr "Linux 应用命令，例如 xterm"
-
 msgid "Linux display backend ready."
 msgstr "Linux 显示服务已就绪。"
-
-msgid "Linux displays"
-msgstr "Linux 显示器"
 
 msgid "Live display"
 msgstr "实时画面"
@@ -209,12 +164,6 @@ msgstr "输出　　　预览窗口"
 
 msgid "Panel %d stopped."
 msgstr "面板 %d 已关闭。"
-
-msgid "Pick a panel, then enter an X11 app command."
-msgstr "选择一个面板，然后输入 X11 应用命令。"
-
-msgid "Pitch °"
-msgstr "俯仰 °"
 
 msgid "Present 3D scene"
 msgstr "输出 3D 场景"
@@ -258,9 +207,6 @@ msgstr "重置布局"
 msgid "Right"
 msgstr "右侧"
 
-msgid "Roll °"
-msgstr "滚转 °"
-
 msgid "Send text"
 msgstr "发送文本"
 
@@ -279,23 +225,11 @@ msgstr "Shizuku 已断开。"
 msgid "Shizuku permission was declined."
 msgstr "Shizuku 授权已被拒绝。"
 
-msgid "Side °"
-msgstr "水平角度 °"
-
 msgid "Size"
 msgstr "大小"
 
-msgid "Spacing"
-msgstr "间距"
-
 msgid "Spatial workspace"
 msgstr "空间工作区"
-
-msgid "Start Shizuku in ADB mode, then tap Connect Shizuku."
-msgstr "请以 ADB 模式启动 Shizuku，然后点击「连接 Shizuku」。"
-
-msgid "Start test panel"
-msgstr "启动测试面板"
 
 msgid "Stop external output"
 msgstr "停止外接显示输出"
@@ -303,17 +237,11 @@ msgstr "停止外接显示输出"
 msgid "Stop output"
 msgstr "停止输出"
 
-msgid "Stop panel"
-msgstr "关闭面板"
-
 msgid "System language"
 msgstr "系统语言"
 
 msgid "The Linux display worker is missing from this build."
 msgstr "此版本缺少 Linux 显示服务。"
-
-msgid "The Linux display worker stopped. Check that Python 3 is installed."
-msgstr "Linux 显示服务已停止。请检查是否安装了 Python 3。"
 
 msgid "The Shizuku panel service did not answer. Tap Connect to retry."
 msgstr "Shizuku 面板服务未响应。点击「连接 Shizuku」重试。"
@@ -327,9 +255,6 @@ msgstr "此版本缺少 Android 显示接口。"
 msgid "This preview needs Shizuku started through ADB or Wireless Debugging."
 msgstr "请通过 ADB 或无线调试启动 Shizuku。"
 
-msgid "Three-screen layout"
-msgstr "三屏布局"
-
 msgid "Touch is outside the virtual display."
 msgstr "触摸位置超出了虚拟显示器范围。"
 
@@ -341,9 +266,6 @@ msgstr "不支持此 Xvfb 像素格式。"
 
 msgid "Unsupported app key."
 msgstr "不支持此应用按键。"
-
-msgid "Use up to 160 letters, numbers or common punctuation."
-msgstr "请输入最多 160 个支持的字母、数字或常用标点。"
 
 msgid "Virtual display unavailable: %s"
 msgstr "虚拟显示器不可用：%s"
@@ -366,9 +288,6 @@ msgstr "屏幕需要 Xvfb。在 Debian 或 Ubuntu 上，请运行：sudo apt ins
 msgid "Xvfb stopped before opening a display. See xvfb.log."
 msgstr "Xvfb 在打开显示器之前已停止。请查看 xvfb.log。"
 
-msgid "Yaw °"
-msgstr "偏航 °"
-
 msgid "captures"
 msgstr "截图"
 
@@ -381,9 +300,6 @@ msgstr "布局"
 msgid "Language preference could not be saved."
 msgstr "无法保存语言设置。"
 
-msgid "Copy setup command"
-msgstr "复制安装命令"
-
 msgid "Check again"
 msgstr "再次检查"
 
@@ -392,15 +308,6 @@ msgstr "无法检查 Linux 应用面板的依赖。"
 
 msgid "App panel dependencies missing: %s"
 msgstr "应用面板缺少依赖：%s"
-
-msgid "Run the setup command in a terminal, then check again."
-msgstr "请在终端中运行安装命令，然后再次检查。"
-
-msgid "Install Python 3, Xvfb, Openbox, and the X11 and XTest runtime libraries, then check again."
-msgstr "请安装 Python 3、Xvfb、Openbox、X11 和 XTest 运行库，然后再次检查。"
-
-msgid "Setup command copied. Paste it into a terminal, then check again."
-msgstr "已复制安装命令。请粘贴到终端中运行，然后再次检查。"
 
 msgid "Linux USB tracking helper unavailable."
 msgstr "Linux USB 追踪程序不可用。"
@@ -431,9 +338,6 @@ msgstr "眼镜追踪安装未完成。"
 
 msgid "USB tracking helper stopped. Toggle tracking to restart it."
 msgstr "USB 追踪程序已停止。关闭再开启追踪即可重启。"
-
-msgid "Add panel"
-msgstr "添加面板"
 
 msgid "Panel %d"
 msgstr "面板 %d"
@@ -468,23 +372,14 @@ msgstr "未找到可启动的应用"
 msgid "The selected app is no longer available."
 msgstr "所选应用已不可用。"
 
-msgid "Pick a panel, then select an installed app."
-msgstr "选择一个面板，然后选择已安装的应用。"
-
 msgid "Spatial layout"
 msgstr "空间布局"
 
 msgid "Settings"
 msgstr "设置"
 
-msgid "Edit layout"
-msgstr "编辑布局"
-
 msgid "App input"
 msgstr "应用输入"
-
-msgid "Click or tap a live app panel to interact"
-msgstr "点击实时应用面板"
 
 msgid "Open an app or image"
 msgstr "打开应用或图片"
@@ -494,9 +389,6 @@ msgstr "应用"
 
 msgid "Layout"
 msgstr "布局"
-
-msgid "Delete panel"
-msgstr "删除面板"
 
 msgid "Trackpad"
 msgstr "触控板"
@@ -510,32 +402,11 @@ msgstr "拖动"
 msgid "Swipe to move · Tap to click"
 msgstr "滑动以移动 · 点击以选择"
 
-msgid "Attach desktop window"
-msgstr "连接桌面窗口"
-
-msgid "Choose a desktop window in the system sharing dialog."
-msgstr "请在系统共享对话框中选择一个桌面窗口。"
-
 msgid "Sharing a live desktop window. Use your desktop to interact with it."
 msgstr "正在共享桌面窗口。请在桌面上操作该窗口。"
 
 msgid "Desktop window sharing ended."
 msgstr "桌面窗口共享已结束。"
-
-msgid "New desktop monitor"
-msgstr "新建桌面显示器"
-
-msgid "Allow pointer access in the system dialog to create a desktop monitor."
-msgstr "请在系统对话框中允许鼠标操作，以创建桌面显示器。"
-
-msgid "Desktop monitor ready. Move a window onto it, then click this panel in App mode."
-msgstr "桌面显示器已就绪。请将窗口移到该显示器，然后在应用模式下点击此面板。"
-
-msgid "Choose a window"
-msgstr "选择窗口"
-
-msgid "Install Linux support"
-msgstr "安装 Linux 支持"
 
 msgid "Use Add screen on the glasses display."
 msgstr "请在眼镜显示器上使用「添加屏幕」。"
@@ -545,9 +416,6 @@ msgstr "增大窗口间距"
 
 msgid "Decrease window spacing"
 msgstr "减小窗口间距"
-
-msgid "Install KDE spatial pointer"
-msgstr "安装 KDE 空间指针"
 
 msgid "Approve the system prompt to install the required Linux packages."
 msgstr "请确认系统提示以安装所需的 Linux 软件包。"
@@ -567,14 +435,8 @@ msgstr "无法启动 Linux 安装。"
 msgid "KDE pointer setup did not finish."
 msgstr "KDE 指针安装未完成。"
 
-msgid "Linux support is ready. Use Add screen on the glasses display."
-msgstr "Linux 支持已就绪。请在眼镜显示器上使用「添加屏幕」。"
-
 msgid "Linux setup did not finish."
 msgstr "Linux 安装未完成。"
-
-msgid "Install Linux support from the Displays settings first."
-msgstr "请先在「显示器」设置中安装 Linux 支持。"
 
 msgid "Layout mode is on, so clicks do not reach the app. Choose App in the toolbar to use it."
 msgstr "当前为布局模式，点击不会传到应用。请在工具栏中选择「应用」来使用它。"
@@ -597,8 +459,8 @@ msgstr "拖动以调整大小"
 msgid "VR needs a Vulkan graphics driver. Returned to desktop mode."
 msgstr "VR 需要 Vulkan 显卡驱动。已返回桌面模式。"
 
-msgid "Desktop window capture requires PyGObject and GStreamer. Open Displays and install Linux support."
-msgstr "捕获桌面窗口需要 PyGObject 和 GStreamer。请打开「显示器」并安装 Linux 支持。"
+msgid "Desktop window capture requires PyGObject and GStreamer. Open Setup and install the required components."
+msgstr "捕获桌面窗口需要 PyGObject 和 GStreamer。请打开「安装」并安装所需依赖。"
 
 msgid "Desktop window selection cancelled."
 msgstr "已取消选择桌面窗口。"
@@ -618,9 +480,6 @@ msgstr "未获得虚拟显示器的鼠标操作权限。"
 msgid "Could not start the PipeWire window stream."
 msgstr "无法启动 PipeWire 窗口画面。"
 
-msgid "The desktop portal approved sharing, but no window frames arrived."
-msgstr "桌面门户已允许分享，但未收到窗口画面。"
-
 msgid "RayLiminal could not connect to the Plasma window manager."
 msgstr "RayLiminal 无法连接 Plasma 窗口管理器。"
 
@@ -630,15 +489,6 @@ msgstr "RayLiminal 无法识别新的 Plasma 虚拟显示器。"
 msgid "Choose a source in the system sharing dialog."
 msgstr "请在系统共享对话框中选择来源。"
 
-msgid "Panel tools"
-msgstr "面板工具"
-
-msgid "Increase panel spacing"
-msgstr "增大面板间距"
-
-msgid "Decrease panel spacing"
-msgstr "减小面板间距"
-
 msgid "Swipe to move · Tap to click · Hold to drag"
 msgstr "滑动以移动 · 轻触以点击 · 长按以拖动"
 
@@ -647,9 +497,6 @@ msgstr "Linux 显示进程已停止。添加屏幕即可重新启动。"
 
 msgid "Close window"
 msgstr "关闭窗口"
-
-msgid "Next window"
-msgstr "下一个窗口"
 
 msgid "Window tools"
 msgstr "窗口工具"
@@ -677,9 +524,6 @@ msgstr "分享整个显示器"
 
 msgid "Keyboard"
 msgstr "键盘"
-
-msgid "Capture resolution for new windows"
-msgstr "新窗口的捕获分辨率"
 
 msgid "Capture frame rate for new windows"
 msgstr "新窗口的捕获帧率"
@@ -714,9 +558,6 @@ msgstr "跟随头部转动"
 msgid "Stop following my head"
 msgstr "停止跟随头部"
 
-msgid "Type text or search apps"
-msgstr "输入文字或搜索应用"
-
 msgid "Type to search apps"
 msgstr "输入以搜索应用"
 
@@ -740,9 +581,6 @@ msgstr "屏幕 %d"
 
 msgid "Adding a screen."
 msgstr "正在添加屏幕。"
-
-msgid "Adding the screen was cancelled."
-msgstr "已取消添加屏幕。"
 
 msgid "Screen ready. Move the mouse onto it and open apps with the KDE launcher."
 msgstr "屏幕已就绪。将鼠标移到屏幕上，用 KDE 启动器打开应用。"
@@ -789,20 +627,11 @@ msgstr "Plasma 将屏幕限制为 60 FPS。分享的显示器和窗口可达到 
 msgid "Screens get as close to 120 FPS as this computer allows. A lower resolution helps."
 msgstr "屏幕会在这台电脑允许的范围内尽量接近 120 FPS。降低分辨率会有帮助。"
 
-msgid "Clicks cannot reach this screen yet. In the main window, open Displays and choose Install KDE spatial pointer."
-msgstr "点击暂时无法传到此屏幕。请在主窗口中打开「显示器」，然后选择「安装 KDE 空间指针」。"
-
-msgid "Clicks cannot reach this screen: the KDE effect RayLiminal Spatial Pointer is not active. Turn it on in System Settings → Desktop Effects. If it is not listed there, this build does not include it."
-msgstr "点击无法传到此屏幕：KDE 特效 RayLiminal Spatial Pointer 未启用。请在「系统设置 → 桌面特效」中启用。如果列表中没有，说明此版本不包含该特效。"
-
 msgid "Pin"
 msgstr "固定"
 
 msgid "Unpin"
 msgstr "取消固定"
-
-msgid "Shortcuts"
-msgstr "快捷键"
 
 msgid "Workspace shortcuts"
 msgstr "工作区快捷键"
@@ -1191,3 +1020,6 @@ msgstr "新版本无法在此电脑上启动。"
 
 msgid "The update could not be unpacked. Check the free disk space."
 msgstr "无法解压更新。请检查可用磁盘空间。"
+
+msgid "The desktop ended the sharing request."
+msgstr "桌面结束了共享请求。"

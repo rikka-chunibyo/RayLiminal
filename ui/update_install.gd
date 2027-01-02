@@ -102,6 +102,7 @@ func _prepared(problem: String) -> void:
 		arguments.append_array(OS.get_cmdline_user_args())
 	var job := _job({"action": "finish", "pid": OS.get_process_id(), "arguments": arguments})
 	if OS.create_process("python3", job) <= 0:
+		_run_helper({"action": "discard"})
 		failed.emit("The update could not be started.")
 		return
 	ready_to_restart.emit()
@@ -144,4 +145,7 @@ func _remove_package() -> void:
 func _exit_tree() -> void:
 	cancel()
 	if worker != null:
+		# Nobody will finish this update.
 		worker.wait_to_finish()
+		_remove_package()
+		_run_helper({"action": "discard"})

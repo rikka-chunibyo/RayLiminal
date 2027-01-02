@@ -1,7 +1,9 @@
 """Replacing an installed copy, with small stand-ins for the app."""
 
+import base64
 import hashlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -93,6 +95,16 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(self.listing(), ["RayLiminal-1.0"])
         self.assertEqual(app.read_text(), "old")
         self.assertFalse((self.root / "evil").exists() or (self.opt / "evil").exists())
+
+    def test_an_abandoned_update_can_be_discarded(self):
+        app = self.install("RayLiminal-1.0")
+        update_app.prepare(app, "1.0", "1.1", *self.package())
+        self.assertIn(".rayliminal-update", self.listing())
+        job = base64.b64encode(json.dumps({"action": "discard", "app": str(app)}).encode()).decode()
+        for _again in range(2):
+            answer = subprocess.run([sys.executable, update_app.__file__, job], stdout=subprocess.PIPE, check=True)
+            self.assertEqual(json.loads(answer.stdout), {"problem": ""})
+            self.assertEqual(self.listing(), ["RayLiminal-1.0"])
 
     def test_existing_new_folder_is_left_alone(self):
         app = self.install("RayLiminal-1.0")

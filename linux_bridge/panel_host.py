@@ -767,11 +767,6 @@ def main(instance, parent):
                         slot.close()
                         slot.frame_path.unlink(missing_ok=True)
                         last_status = display_status("Panel %d stopped.", index + 1)
-                    elif action == "choose_window":
-                        slot = slots.get(index)
-                        if isinstance(slot, DesktopCapture) and slot.managed:
-                            data = {"id": request["window_id"], "token": request["token"]}
-                            atomic_write(slot.directory / "window-choice.json", json.dumps(data).encode())
                     elif action == "restart_capture":
                         slot = slots.get(index)
                         if isinstance(slot, DesktopCapture) and slot.managed and slot.ready:
@@ -876,7 +871,11 @@ def main(instance, parent):
             time.sleep(max(0.0, tick - time.monotonic()))
     finally:
         for panel in slots.values():
-            panel.close()
+            try:
+                panel.close()
+            except Exception as error:
+                # The other screens and the folders below still have to go.
+                print(f"Could not close a screen: {error}", file=sys.stderr)
         if release_helper is not None and release_helper.poll() is None:
             release_helper.terminate()
             try:

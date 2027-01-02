@@ -24,9 +24,10 @@ if [[ "$gpu_build" == "$staging/gpu-build" ]]; then
 fi
 if [[ -n "${KWIN_EFFECT_BUILD:-}" ]]; then
     pointer="$KWIN_EFFECT_BUILD/rayliminal-pointer.so"
-    version="$(kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }')"
+    # A container may not be allowed to start KWin, so the version can also be given.
+    version="${KWIN_VERSION:-$(kwin_wayland --version 2>/dev/null | awk '/^kwin / { print $2 }')}"
     if [[ -z "$version" ]] || ! bash "$project_dir/linux_bridge/setup-linux.sh" --check-kwin-pointer "$pointer" "$version"; then
-        echo 'The bundled pointer must match the installed KWin version.' >&2
+        echo 'The bundled pointer must match the KWin version.' >&2
         exit 1
     fi
     cp -- "$pointer" "$staging/"

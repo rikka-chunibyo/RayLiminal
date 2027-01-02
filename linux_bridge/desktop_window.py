@@ -32,7 +32,6 @@ PERMISSION_BUS = "org.freedesktop.impl.portal.PermissionStore"
 PERMISSION_PATH = "/org/freedesktop/impl/portal/PermissionStore"
 PERMISSION_TABLE = "kde-authorized"
 PERMISSION_RESOURCE = "remote-desktop"
-SCREEN_PERMISSION_PREFIX = "RayLiminalScreen"
 RESTORE_SECONDS = 3
 RECONNECT_SECONDS = 0.5
 PORTAL_SIZE = (1920, 1080)
@@ -51,13 +50,13 @@ def load_runtime():
         from gi.repository import Gio, GLib, Gst
     except (ImportError, ValueError) as error:
         raise RuntimeError("Desktop window capture requires PyGObject and GStreamer. "
-                           "Open Displays and install Linux support.") from error
+                           "Open Setup and install the required components.") from error
     Gst.init(None)
     missing = [name for name in ("pipewiresrc", "videoconvert", "videoscale", "appsink")
                if Gst.ElementFactory.find(name) is None]
     if missing:
         raise RuntimeError("Missing GStreamer plugins: " + ", ".join(missing)
-                           + ". Open Displays and install Linux support.")
+                           + ". Open Setup and install the required components.")
     return Gio, GLib, Gst
 
 
@@ -202,6 +201,8 @@ class ScreenCast:
                     self.call(REQUEST, "Close", None, path=path)
                 except self.glib.Error:
                     pass
+                if self.closed and not self.cancelled:
+                    raise RuntimeError("The desktop ended the sharing request.")
                 reason = "cancelled" if self.cancelled else "timed out"
                 raise RuntimeError(f"Desktop window selection {reason}.")
             code, results = response
@@ -819,24 +820,25 @@ class InputSwitch:
     def check(self):
         try:
             state = json.loads((self.directory / "input-side.json").read_text())
-        except (OSError, ValueError):
+            serial, side, output = state["serial"], state["side"], state.get("output", "")
+        except (OSError, ValueError, TypeError, KeyError, AttributeError):
+            # Returning anything else would end the timer, and with it all switching.
             return True
-        output = state.get("output", "")
         changed_output = output != self.selected_output
         self.selected_output = output
-        if state["serial"] != self.serial:
+        if serial != self.serial:
             # The effect lets go of the pointer within a frame or two. Move it only after that.
-            self.serial, self.pending = state["serial"], state["side"]
+            self.serial, self.pending = serial, side
         elif self.pending:
             side, self.pending = self.pending, None
             try:
                 self.apply(side)
-            except (RuntimeError, self.workspace.glib.Error) as error:
+            except (OSError, RuntimeError, self.workspace.glib.Error) as error:
                 print(f"Switching keyboard and mouse failed: {error}", file=sys.stderr)
         elif changed_output and self.side == "glasses":
             try:
                 self.place_windows(self.side)
-            except (RuntimeError, self.workspace.glib.Error) as error:
+            except (OSError, RuntimeError, self.workspace.glib.Error) as error:
                 print(f"Updating the launcher screen failed: {error}", file=sys.stderr)
         return True
 

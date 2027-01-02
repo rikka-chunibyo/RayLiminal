@@ -82,5 +82,22 @@ func run() -> void:
 		if not updates.button.disabled:
 			break
 	check("no connection is explained", updates.result.text.begins_with("Could not reach GitHub."))
+	if OS.get_name() == "Linux":
+		# Closing the app while an update is prepared must leave nothing behind.
+		var folder := ProjectSettings.globalize_path("user://discard-%d/app" % Time.get_ticks_usec())
+		var staging := folder.get_base_dir().path_join(".rayliminal-update")
+		DirAccess.make_dir_recursive_absolute(folder)
+		DirAccess.make_dir_recursive_absolute(staging)
+		var installer: Node = updates.installer
+		installer.executable = folder.path_join("RayLiminal.x86_64")
+		installer.package = folder.get_base_dir().path_join("package.tar.gz")
+		for file in [installer.executable, installer.package, staging.path_join("part")]:
+			FileAccess.open(file, FileAccess.WRITE).store_string("x")
+		installer.worker = Thread.new()
+		installer.worker.start(func() -> String: return "")
+		updates.remove_child(installer)
+		installer.free()
+		check("an unfinished update is removed", not DirAccess.dir_exists_absolute(staging)
+			and DirAccess.get_files_at(folder.get_base_dir()).is_empty() and DirAccess.get_files_at(folder).size() == 1)
 	print("Update check: ", "passed" if failures.is_empty() else failures)
 	quit(0 if failures.is_empty() else 1)

@@ -38,8 +38,6 @@ var tools_target := -1
 var workspace_tools := false
 var looking := false
 var entries: Array = []
-var window_choice: Dictionary = {}
-var handled_choice := ""
 var first_app := 0
 var highlighted := 0
 var search := ""
@@ -87,20 +85,6 @@ func _process(_delta: float) -> void:
 	_follow_view()
 	if adapter.sample_performance():
 		queue_redraw()
-	var pending: Dictionary = adapter.pending_window_choice()
-	if pending.is_empty() or pending.get("token") != handled_choice:
-		if pending != window_choice:
-			if window_choice.is_empty() and not pending.is_empty():
-				cancel_drag()
-			window_choice = pending
-			close_menu()
-			show_apps = not pending.is_empty()
-			if show_apps:
-				entries = pending["entries"].duplicate()
-				entries.append({"id": "", "label": tr("Cancel")})
-				first_app = 0
-				highlighted = 0
-			queue_redraw()
 	var latest: String = adapter.output_status()
 	if latest != last_status:
 		# News such as a failed app must be readable here, not only on the desktop.
@@ -324,7 +308,7 @@ func cancel_drag() -> void:
 
 
 func is_launching() -> bool:
-	return show_apps and not showing_tools and window_choice.is_empty()
+	return show_apps and not showing_tools
 
 
 func close_menu() -> void:
@@ -393,8 +377,6 @@ func activate(index := -1) -> void:
 		close_menu()
 		if not adapter.change_screen_resolution.call(target, entry["size"]):
 			show_notice(tr("Could not change this screen's resolution."))
-	elif not window_choice.is_empty():
-		_select_window(id)
 	elif not showing_tools or entry.get("share", false):
 		_open_app(entry)
 	else:
@@ -448,10 +430,8 @@ func _menu_key(event: InputEventKey) -> void:
 				var panel := tools_target
 				close_menu()
 				_open_window_tools(panel)
-			elif window_choice.is_empty():
+			else:
 				close_menu()
-			elif not event.echo:
-				_select_window("")
 		KEY_ENTER, KEY_KP_ENTER:
 			if not event.echo:
 				activate()
@@ -473,20 +453,6 @@ func _menu_key(event: InputEventKey) -> void:
 func _highlight(index: int) -> void:
 	highlighted = clampi(index, 0, maxi(0, entries.size() - 1))
 	first_app = clampi(first_app, maxi(0, highlighted - _rows() + 1), highlighted)
-	queue_redraw()
-
-
-func _select_window(id: String) -> void:
-	handled_choice = window_choice["token"]
-	var panel := int(window_choice["panel"])
-	adapter.choose_app_window(panel, handled_choice, id)
-	window_choice.clear()
-	show_apps = false
-	# Without an answer nothing opens. Do not leave an empty window behind.
-	var index: int = adapter.panel_ids.find(panel)
-	if id.is_empty() and index >= 0 and not adapter.is_live_panel(panel):
-		adapter.workspace_action.emit("delete", index)
-	show_status_until = Time.get_ticks_msec() + 8000
 	queue_redraw()
 
 
@@ -515,8 +481,6 @@ func scroll(steps: int, depth := false, mouse_wheel := false) -> void:
 
 
 func toggle_mode() -> void:
-	if not window_choice.is_empty():
-		return
 	cancel_drag()
 	arranging = not arranging
 	close_menu()
@@ -524,8 +488,6 @@ func toggle_mode() -> void:
 
 
 func fire_action(index: int) -> void:
-	if not window_choice.is_empty():
-		return
 	var id: int = adapter.panel_index.call()
 	var selected: int = adapter.panel_ids.find(id)
 	match index:
@@ -832,13 +794,10 @@ func _draw_menu(font: Font) -> void:
 	var width := minf(size.x - 20, 460)
 	var left := (size.x - width) / 2.0
 	var top := _menu_bottom() - count * MENU_ROW - 6.0
-	var title := menu_title if window_choice.is_empty() else tr(str(window_choice.get("heading", "Choose a window")))
-	var header := font.get_multiline_string_size(title, HORIZONTAL_ALIGNMENT_LEFT, width - 28, 16).y + 14
+	var header := font.get_multiline_string_size(menu_title, HORIZONTAL_ALIGNMENT_LEFT, width - 28, 16).y + 14
 	draw_style_box(surface_style, Rect2(left, top - header, width, count * MENU_ROW + header + 6.0))
-	draw_multiline_string(font, Vector2(left + 14.0, top - header + 7.0 + font.get_ascent(16)), title,
+	draw_multiline_string(font, Vector2(left + 14.0, top - header + 7.0 + font.get_ascent(16)), menu_title,
 		HORIZONTAL_ALIGNMENT_LEFT, width - 28, 16, -1, MINT)
-	# A question from the system lists windows, which have no icons.
-	var has_icons := window_choice.is_empty()
 	for i in range(count):
 		var row := Rect2(left + 6.0, top + i * MENU_ROW, width - 12.0, MENU_ROW)
 		app_rows.append(row)
@@ -847,14 +806,11 @@ func _draw_menu(font: Font) -> void:
 			draw_rect(row, INK.lightened(0.2))
 		var entry: Dictionary = entries[first_app + i]
 		var label: String = tr(entry["label"]) if entry.get("translate", false) else entry["label"]
-		var indent := 8.0
-		if has_icons:
-			var icon := _entry_icon(entry)
-			if not icon.is_empty():
-				Icons.draw(self, icon, row.position + Vector2(19, MENU_ROW / 2.0), 18, MINT if active else QUIET)
-			indent = 38.0
-		draw_string(font, row.position + Vector2(indent, 23), label,
-			HORIZONTAL_ALIGNMENT_LEFT, row.size.x - indent - 8, 16, TEXT)
+		var icon := _entry_icon(entry)
+		if not icon.is_empty():
+			Icons.draw(self, icon, row.position + Vector2(19, MENU_ROW / 2.0), 18, MINT if active else QUIET)
+		draw_string(font, row.position + Vector2(38, 23), label,
+			HORIZONTAL_ALIGNMENT_LEFT, row.size.x - 46, 16, TEXT)
 
 
 func _entry_icon(entry: Dictionary) -> String:
