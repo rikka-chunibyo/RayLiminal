@@ -14,7 +14,7 @@ Import `project.godot` in Godot 4.5 and press F6 from the main scene or F5 from 
 godot --path .
 ```
 
-Choose a display and select **Present 3D scene**. Add a screen from the workspace toolbar, or open an app on Android. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window has the display selection, tracking, and preview under **Workspace**, and resolution, shortcuts, and language under **Settings**. On Linux and Android, turn on **Show preview** to see the same workspace without its toolbar. Drag the preview with a mouse or finger to pan both views while glasses tracking is off.
+Choose a display and select **Present 3D scene**. Add a screen from the workspace toolbar, or open an app on Android. Use **Window tools** to save or load named workspaces, set spacing, or reset the layout. The main window has the display selection, tracking, and preview under **Workspace**, and resolution, shortcuts, language, and updates under **Settings**. **Settings → Check for updates** looks for a newer release on GitHub and shows what changed. RayLiminal only contacts GitHub when you press it. On Linux and Android, turn on **Show preview** to see the same workspace without its toolbar. Drag the preview with a mouse or finger to pan both views while glasses tracking is off.
 
 ## Android external display
 

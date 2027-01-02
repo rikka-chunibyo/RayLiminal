@@ -16,6 +16,7 @@ const GlassesControls = preload("res://displays/glasses_controls.gd")
 const Shell = preload("res://ui/shell.gd")
 const Icons = preload("res://ui/icons.gd")
 const SingleInstance = preload("res://ui/single_instance.gd")
+const UpdateCheck = preload("res://ui/update_check.gd")
 const WINDOW_SIZE := Vector2i(940, 720)
 const MIN_WINDOW_SIZE := Vector2i(620, 420)
 const VR_HINT := "Use your workspace in an OpenXR headset."
@@ -60,6 +61,7 @@ var windows_output_area := Rect2i()
 var next_windows_poll := 0
 var shell := Shell.new()
 var instance: SingleInstance
+var updates := UpdateCheck.new()
 var windows_view: TextureRect
 var windows_manager_screen := -1
 var windows_controls: GlassesControls
@@ -275,6 +277,8 @@ func _build_settings_page(page: VBoxContainer, language_index: int) -> void:
 	language.select(language_index)
 	language.item_selected.connect(_change_language)
 	Shell.setting(Shell.card(page, "Interface", "globe"), "Language", "", language)
+	add_child(updates)
+	updates.build(Shell.card(page, "Updates", "download"))
 
 
 ## Setup replaced the pointer, but KWin keeps running the old one until the next login.

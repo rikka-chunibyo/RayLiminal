@@ -1119,3 +1119,33 @@ msgstr "请使用已打开的窗口，或先将其关闭。"
 
 msgid "Close"
 msgstr "关闭"
+
+msgid "Updates"
+msgstr "更新"
+
+msgid "Check for updates"
+msgstr "检查更新"
+
+msgid "Checking GitHub…"
+msgstr "正在检查 GitHub…"
+
+msgid "Could not reach GitHub. Check your internet connection and try again."
+msgstr "无法连接 GitHub。请检查网络连接后重试。"
+
+msgid "GitHub could not answer. Try again later."
+msgstr "GitHub 暂时无法响应。请稍后重试。"
+
+msgid "You have the latest version."
+msgstr "当前已是最新版本。"
+
+msgid "RayLiminal %s is available."
+msgstr "RayLiminal %s 已可用。"
+
+msgid "Update available"
+msgstr "有可用更新"
+
+msgid "Open download page"
+msgstr "打开下载页面"
+
+msgid "You have version %s."
+msgstr "当前版本为 %s。"
